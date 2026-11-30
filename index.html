@@ -355,8 +355,8 @@
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
 // Verhoog bij elke wijziging (jjjj.mm.dd, eventueel met -2, -3 als er op één dag meer updates zijn).
-const APP_VERSIE = '2026.11.27-3';
-const SERVER_MIN = '2026.11.25-11';   // deze app verwacht minstens deze Code.gs-versie (rooster, lessen verbergen, extra agenda, gat tussen lessen, reistijd, taken na vaste tijd, basisweek)
+const APP_VERSIE = '2026.11.30-2';
+const SERVER_MIN = '2026.11.30-1';    // deze app verwacht minstens deze Code.gs-versie (rooster, lessen verbergen, extra agenda, gat tussen lessen, reistijd, taken na vaste tijd, basisweek, voorbereiding per les)
 
 // ================= data & helpers =================
 let D = null;          // alle gegevens uit de spreadsheet
@@ -1217,7 +1217,7 @@ function renderVandaag(){
   const lo = lessenOp(dag), ds = dienstenOp(dag);
   const agenda = [];
   if (lo && lo.lessen) lo.lessen.forEach(l => agenda.push({t:l.begin, e:minuten(l).e, html:
-    `<div class="ag" ${lesData(l)} style="cursor:pointer"><span class="tijd">${l.begin}–${l.eind}</span><span class="grow">${esc(l.titel)}</span></div>`}));
+    `<div class="ag" ${lesData(l)} style="cursor:pointer"><span class="tijd">${l.begin}–${l.eind}</span><span class="grow">${voorbTeken(l)}${esc(l.titel)}</span></div>`}));
   ds.forEach(x => agenda.push({t:x.begin, e:minuten(x).e, html:
     `<div class="ag werk"><span class="tijd">${x.begin}–${x.eind}</span><span class="grow">${esc(W())}${x.waar?' · '+esc(x.waar):''}</span><span class="sub">${u(nettoU(x))} u</span></div>`}));
   // extra agenda's (⚙︎): hele dag bovenaan, de rest op tijd
@@ -1268,6 +1268,7 @@ function renderVandaag(){
       ${/indien nodig|her(toets|kansing)/i.test(t.vak+' '+t.opmerking) ? `<button class="btn sec small" id="tNiet" style="margin-top:8px">Niet nodig ✓</button>` : ''}</div>
       <div class="big">${dagenTot(dag,t.datum)}<span class="unit">${dagenTot(dag,t.datum)===1?'dag':'dagen'}</span></div></div>` : '' },
       { id: 'deadlines', naam: 'Deadlines', html: deadlineKaart(dag) },
+      { id: 'voorbereiding', naam: 'Voorbereiding', html: voorbKaart(dag) },
       { id: 'agenda', naam: 'Agenda', html: `<h2>${nuEnStraks ? 'Nu en straks' : 'Agenda'}</h2>
     <div class="card">
       ${lo===null ? '<div class="note">Lessen laden…</div>' : ''}
@@ -1308,6 +1309,7 @@ function renderVandaag(){
   timerKnoppen();
   planKnoppen(dag);
   deadlineKnoppen();
+  voorbKnoppen();
   lesKnoppen();
   document.querySelectorAll('#main [data-blok]').forEach(el => el.onclick = () => openBlok(blokken().find(b => b.id === el.dataset.blok)));
   document.querySelectorAll('#main [data-tvink]').forEach(b => b.onclick = () => vinkTaak((D.taken || []).find(t => t.id === b.dataset.tvink)));
@@ -3439,6 +3441,104 @@ function reflNuOpslaan(){
   return reflBezig;
 }
 
+// ================= VOORBEREIDING PER LES (sinds 2026.11.30-1) =================
+// Per les kun je invullen wat je moet voorbereiden (tabblad Voorbereiding in je sheet).
+// Een les herkennen we aan datum + titel (id "2026-12-01|Wiskunde"), niet aan een agenda-id:
+// bij CalendarApp delen alle keren van een terugkerende afspraak hetzelfde id. Zelfde vak twee keer op één dag
+// komt bij mij niet voor, dus datum + titel is uniek genoeg en blijft kloppen als een les een half uur verschuift.
+const voorbKlaarOnline = () => !!(D && Array.isArray(D.voorbereiding));   // nieuwe Code.gs al online?
+const voorbId = l => l.datum + '|' + l.titel;
+const voorbVan = l => voorbKlaarOnline() ? D.voorbereiding.find(v => v.id === voorbId(l)) || null : null;
+/** Teken voor de titel van een les: 📝 = nog voorbereiden, ✅ = voorbereiding klaar, niets = niets ingevuld. */
+const voorbTeken = l => { const v = voorbVan(l); return !v ? '' : v.klaar ? '✅ ' : '📝 '; };
+/** De les zelf uit de agenda bij een voorbereiding (voor begin/eind), of een kale les als hij niet (meer) is opgehaald. */
+const lesBijVoorb = v => (LESSEN && LESSEN.lessen || []).find(x => x.datum === v.datum && x.titel === v.les)
+  || { datum: v.datum, titel: v.les, begin: '', eind: '' };
+
+/**
+ * Voorbereiding opslaan (lege tekst = weghalen). Het scherm verandert meteen; de server krijgt het daarna.
+ * Verzoeken gaan na elkaar en alleen het antwoord op het laatste verzoek telt (zelfde aanpak als deadlines afvinken).
+ */
+let voorbWacht = Promise.resolve(), voorbNr = 0;
+function bewaarVoorb(l, wat, klaar){
+  if (!voorbKlaarOnline()) return toast('Werk eerst je Code.gs bij (⚙︎ → Versie)');
+  const id = voorbId(l), oud = D.voorbereiding, nr = ++voorbNr;
+  wat = String(wat || '').trim();
+  D.voorbereiding = oud.filter(v => v.id !== id).concat(wat ? [{ id, datum: l.datum, les: l.titel, wat, klaar: !!klaar }] : []);
+  render();
+  voorbWacht = voorbWacht.then(() => api('bewaarVoorbereiding', { datum: l.datum, les: l.titel, wat, klaar: !!klaar }))
+    .then(d => { if (nr === voorbNr) { D = d; achtergrondRender(); } })
+    .catch(() => { if (nr === voorbNr) { D.voorbereiding = oud; render(); } });
+}
+
+/** Eerstvolgende dag na s met lessen (binnen wat er is opgehaald, max 14 dagen vooruit). */
+function volgendeLesdag(s){
+  for (let i = 1; i <= 14; i++) {
+    const d = plus(s, i), lo = lessenOp(d);
+    if (!lo || lo.fout || lo.buiten) return null;
+    if (lo.lessen.length) return { datum: d, lessen: lo.lessen };
+  }
+  return null;
+}
+/** Eén voorbereiding als regel met vinkje (kaart op Vandaag en studie-to-do). Tik op de tekst = de les openen. */
+function voorbRij(v, metDatum){
+  const laat = !v.klaar && v.datum < vandaag();
+  return `<div class="dl ${v.klaar ? 'klaar' : ''} ${laat ? 'urgent' : ''}"><button class="vink" data-vbvink="${esc(v.id)}" aria-label="${v.klaar ? 'weer open' : 'voorbereiding klaar'}">${v.klaar ? '✓' : ''}</button>
+    <div class="grow" data-vbopen="${esc(v.id)}" style="cursor:pointer"><div class="tnaam">📝 ${esc(v.wat).replace(/\n/g, ' · ')}</div>
+      <div class="sub">${metDatum ? 'les ' + dagKort(v.datum) : esc(v.les)}</div></div>
+    ${metDatum && !v.klaar ? `<div class="wanneer">${wanneer(vandaag(), v)}</div>` : ''}</div>`;
+}
+/**
+ * Kaart op Vandaag: alleen echte voorbereidingen (de lessen zelf staan al in de Agenda).
+ * "Vandaag nog" = open voor lessen van vandaag; daarna alles voor de volgende lesdag (morgen, of na het weekend maandag).
+ */
+function voorbKaart(s){
+  if (!voorbKlaarOnline()) return '';
+  const vb = D.voorbereiding, nu = vandaag();
+  const vandaagOpen = vb.filter(v => v.datum === s && !v.klaar);
+  const volg = LESSEN && !LESSEN.fout ? volgendeLesdag(s) : null;
+  const volgend = volg ? vb.filter(v => v.datum === volg.datum)
+    .sort((a, b) => ((volg.lessen.find(l => l.titel === a.les) || {}).begin || '').localeCompare((volg.lessen.find(l => l.titel === b.les) || {}).begin || '')) : [];
+  const laat = s === nu ? vb.filter(v => !v.klaar && v.datum < nu).length : 0;
+  if (!vandaagOpen.length && !volgend.length && !laat) return '';
+  const kop = t => `<div class="sub" style="margin:2px 0 4px"><b>${t}</b></div>`;
+  return `<h2>Voorbereiding</h2><div class="card">
+    ${vandaagOpen.length ? kop('Vandaag nog') + vandaagOpen.map(v => voorbRij(v)).join('') : ''}
+    ${volgend.length ? kop(volg.datum === plus(s, 1) ? 'Morgen' : dagKort(volg.datum)) + volgend.map(v => voorbRij(v)).join('') : ''}
+    ${laat ? `<button class="btn ghost small" id="vbLaat" style="color:var(--warn)">⚠ ${laat} te laat · bekijk in je studie-to-do →</button>` : ''}
+  </div>`;
+}
+function voorbKnoppen(){
+  document.querySelectorAll('#main [data-vbvink]').forEach(b => b.onclick = e => {
+    e.stopPropagation();
+    const v = (D.voorbereiding || []).find(x => x.id === b.dataset.vbvink); if (!v) return;
+    const l = { datum: v.datum, titel: v.les };
+    tril(); bewaarVoorb(l, v.wat, !v.klaar);
+    if (!v.klaar) toastActie('Voorbereid ✓ ' + v.wat.split('\n')[0], 'Ongedaan maken', () => bewaarVoorb(l, v.wat, false));
+  });
+  document.querySelectorAll('#main [data-vbopen]').forEach(el => el.onclick = () => {
+    const v = (D.voorbereiding || []).find(x => x.id === el.dataset.vbopen); if (v) openLes(lesBijVoorb(v));
+  });
+  if ($('#vbLaat')) $('#vbLaat').onclick = () => { view = 'rooster'; rd = vandaag(); render(); window.scrollTo(0, 0); };
+}
+
+/**
+ * Bij welk vak uit je studie-to-do hoort een les? Lessen heten "CHMORC11 Organische chemie 1": de vakcode staat in de titel.
+ * Per vak proberen we: de hele naam, het eerste woord ("wis41" uit "wis41 hertoets") en het deel vóór een streepje
+ * ("IAM11" uit "IAM11-S"). Losse stukjes tellen alleen als er een cijfer in zit (anders past "IPV" overal op).
+ * Passen er meer, dan wint de langste overeenkomst. Niets gevonden = null (komt onder "Overig").
+ */
+function vakVanLes(titel){
+  const t = String(titel || '').toLowerCase();
+  let best = null, lengte = 0;
+  vakPrio().forEach(v => {
+    const heel = v.toLowerCase().trim();
+    const stukjes = [v.split(/\s+/)[0], v.split('-')[0]].map(x => x.toLowerCase().trim()).filter(x => x.length >= 3 && /\d/.test(x));
+    [heel].concat(stukjes).forEach(k => { if (k && t.includes(k) && k.length > lengte) { best = v; lengte = k.length; } });
+  });
+  return best;
+}
+
 // ================= LESSEN VERBERGEN =================
 // Lessen uit je lesrooster-agenda die je niet volgt (andere groep, de tentamenversie zonder verlenging).
 // Regels staan in instelling lesVerberg (JSON, in je sheet, dus op telefoon én pc hetzelfde):
@@ -3482,17 +3582,37 @@ function openLes(l){
   if (!roosterKlaar()) return toast('Werk eerst je Code.gs bij (⚙︎ → Versie)');
   const wd = dt(l.datum).getDay();
   const zelfde = (LESSEN && LESSEN.lessen || []).filter(x => x.datum === l.datum && !(x.titel === l.titel && x.begin === l.begin && x.eind === l.eind && (x.waar || '') === (l.waar || '')) && mins(x.begin) < mins(l.eind) && mins(x.eind) > mins(l.begin));
+  const v = voorbVan(l);
+  let vbKlaar = !!(v && v.klaar);
   sheet(`<h3>${esc(l.titel)}</h3>
-    <div class="note">${dagKort(l.datum)} · ${l.begin}–${l.eind}</div>
+    <div class="note">${dagKort(l.datum)}${l.begin ? ' · ' + l.begin + '–' + l.eind : ''}</div>
+    <label class="f">📝 Voorbereiding voor deze les</label>
+    ${voorbKlaarOnline() ? `<textarea id="vbWat" rows="3" placeholder="bijv. hoofdstuk 4 lezen, opgaven 1–5 maken">${esc(v ? v.wat : '')}</textarea>
+    ${v ? `<div class="seg" id="vbStatus" style="margin-top:8px"><button data-vb="0" class="${!vbKlaar ? 'on' : ''}">Open</button><button data-vb="1" class="${vbKlaar ? 'on' : ''}">Klaar</button></div>` : ''}
+    <button class="btn" id="vbOk" style="margin-top:8px">Opslaan</button>
+    ${v ? '<button class="btn ghost small" id="vbWeg">Voorbereiding weghalen</button>' : ''}`
+    : '<div class="note">Werk eerst je Code.gs bij (⚙︎ → Versie), dan kun je hier invullen wat je moet voorbereiden.</div>'}
+    ${l.begin ? `<hr style="border:0;border-top:1px solid var(--line);margin:16px 0 4px">
     ${zelfde.length ? `<div class="infobox">Tegelijk: ${zelfde.map(x => esc(x.titel) + ' ' + x.begin + '–' + x.eind).join(', ')}</div>` : ''}
     <div class="note">Lessen met dezelfde naam die tegelijk zijn (andere groep, met/zonder verlenging) voegt de app al samen: je ziet alleen de langste.</div>
     <label class="f">Toch niet jouw les? Verbergen:</label>
     <button class="btn sec" data-v="een">Alleen deze (${dagKort(l.datum)})</button>
     <button class="btn sec" data-v="week" style="margin-top:8px">Elke ${DAGEN_LANG[wd]} ${l.begin}–${l.eind} met deze titel</button>
     <button class="btn sec" data-v="titel" style="margin-top:8px">Alle lessen met deze titel</button>
-    <div class="note">Verborgen lessen staan niet meer in je rooster en tellen niet mee als lesuren in je studieplan. Terugzetten kan in het rooster ("verborgen lessen").</div>
+    <div class="note">Verborgen lessen staan niet meer in je rooster en tellen niet mee als lesuren in je studieplan. Terugzetten kan in het rooster ("verborgen lessen").</div>` : ''}
     <button class="btn ghost" id="lAnn">Annuleren</button>`);
   $('#lAnn').onclick = closeSheet;
+  document.querySelectorAll('#vbStatus button').forEach(b => b.onclick = () => {
+    vbKlaar = b.dataset.vb === '1';
+    document.querySelectorAll('#vbStatus button').forEach(x => x.classList.toggle('on', x === b));
+  });
+  if ($('#vbOk')) $('#vbOk').onclick = () => {
+    const wat = $('#vbWat').value.trim();
+    if (!wat && !v) return toast('Vul eerst in wat je moet voorbereiden');
+    closeSheet(); bewaarVoorb(l, wat, vbKlaar);
+    toast(wat ? 'Voorbereiding opgeslagen' : 'Voorbereiding weggehaald');
+  };
+  if ($('#vbWeg')) $('#vbWeg').onclick = () => { closeSheet(); bewaarVoorb(l, '', false); toast('Voorbereiding weggehaald'); };
   document.querySelectorAll('.sheet [data-v]').forEach(b => b.onclick = () => {
     const r = b.dataset.v === 'een' ? { t: l.titel, d: l.datum, b: l.begin, e: l.eind }
             : b.dataset.v === 'week' ? { t: l.titel, w: wd, b: l.begin, e: l.eind } : { t: l.titel };
@@ -3681,7 +3801,7 @@ const blokNaam = b => b.wat || (b.soort === 'studie' ? (b.vak || 'Studie') : BLO
 /** Alles met een tijd op dag s: lessen, diensten en blokken. */
 function roosterItems(s){
   const uit = [], lo = lessenOp(s);
-  if (lo && lo.lessen) lo.lessen.forEach(l => uit.push(Object.assign(minuten(l), { soort: 'les', titel: l.titel, tijd: l.begin + '–' + l.eind, les: l })));
+  if (lo && lo.lessen) lo.lessen.forEach(l => uit.push(Object.assign(minuten(l), { soort: 'les', titel: voorbTeken(l) + l.titel, tijd: l.begin + '–' + l.eind, les: l })));
   extraOp(s).filter(x => !x.heleDag).forEach(x => uit.push(Object.assign(minuten(x), { soort: 'extra', titel: x.titel, tijd: x.begin + '–' + x.eind, extra: x, stijl: extraKleurStijl(x) })));
   dienstenOp(s).forEach(x => uit.push(Object.assign(minuten(x), { soort: 'werk', titel: W() + (x.waar ? ' · ' + x.waar : ''),
     tijd: x.begin + '–' + x.eind, dienst: x.id })));
@@ -4418,22 +4538,48 @@ function taakRij(x){
 function takenKaarten(){
   if (!roosterKlaar()) return '';
   const s = rd, wk = takenVan('week', s), mnd = takenVan('maand', s), prio = vakPrio(), eerst = eersteStudie();
+  const nu = vandaag(), uit = new Set(opslag.get(TODO_OPEN_KEY) || []);
+  const vbOpen = voorbKlaarOnline() ? D.voorbereiding.filter(v => !v.klaar) : [];
+  // Alles met een datum voor vak v (voorbereiding, deadlines, tentamens), op datum. Tentamens tellen niet als "open".
+  const metDatum = v => [
+    ...vbOpen.filter(x => vakVanLes(x.les) === v).map(x => ({ datum: x.datum, html: voorbRij(x, true), open: 1 })),
+    ...D.deadlines.filter(d => !d.klaar && (d.vak || d.wat) === v).map(d => ({ datum: d.datum, open: 1, html:
+      `<div class="dl ${d.datum < nu ? 'urgent' : ''}"><button class="vink" data-tdvink="${d.id}" aria-label="deadline klaar"></button>
+        <div class="grow" data-tdl="${d.id}" style="cursor:pointer"><div class="tnaam">⏰ ${esc(d.wat)}</div><div class="sub">deadline ${dagKort(d.datum)}${d.tijd ? ' ' + d.tijd : ''}</div></div>
+        <div class="wanneer">${wanneer(nu, d)}</div></div>` })),
+    ...komendeTentamens(nu).filter(t => t.vak === v).map(t => ({ datum: t.datum, open: 0, html:
+      `<div class="dl"><span class="vink-plek"></span>
+        <div class="grow" data-ttent="${t.id}" style="cursor:pointer"><div class="tnaam">📚 Tentamen</div><div class="sub">${dagKort(t.datum)}${t.tijd ? ' ' + t.tijd : ''}${t.opmerking ? ' · ' + esc(t.opmerking) : ''}</div></div>
+        <div class="wanneer">${wanneer(nu, t)}</div></div>` })),
+  ].sort((a, b) => a.datum.localeCompare(b.datum));
+  const klapKop = (v, items, open, extraKnoppen, wanneerTekst) => {
+    const n = items.filter(x => x.open).length + open.length, laat = items.filter(x => x.open && x.datum < nu).length;
+    return `<div class="row vakkop"><button class="dlkop grow" data-tklap="${esc(v)}" aria-expanded="${uit.has(v)}" style="text-align:left">
+        ${uit.has(v) ? '▾' : '▸'} <span class="name">${esc(v)}</span>${wanneerTekst ? `<span class="sub"> ${wanneerTekst}</span>` : ''}
+        <span class="sub">${n ? ' · ' + n + ' open' : ''}</span>${laat ? ` <span class="sub" style="color:var(--warn);font-weight:600">· ⚠ ${laat} te laat</span>` : ''}</button>
+      ${extraKnoppen}</div>`;
+  };
   const vakGroep = (v, i) => {
     const open = openVakTaken(v), af = (D.taken || []).filter(t => t.lijst === 'vak' && t.vak === v && t.klaar === s);
     const dl = D.deadlines.filter(d => !d.klaar && (d.vak || d.wat) === v).sort((a, b) => a.datum.localeCompare(b.datum))[0];
-    const tt = komendeTentamens(vandaag()).find(t => t.vak === v);
+    const tt = komendeTentamens(nu).find(t => t.vak === v);
     const wanneerTekst = [dl ? '⏰ ' + dagKort(dl.datum) : '', tt ? '📚 ' + dagKort(tt.datum) : ''].filter(Boolean).join(' · ');
-    return `<div class="vakgroep"><div class="row vakkop"><div class="grow"><span class="name">${i + 1}. ${esc(v)}</span>
-        ${wanneerTekst ? `<span class="sub"> ${wanneerTekst}</span>` : ''}</div>
+    const items = metDatum(v);
+    return `<div class="vakgroep">${klapKop(v, items, open, `
       <button class="mini-knop" data-op="${i}" aria-label="hoger" ${i === 0 ? 'disabled' : ''}>↑</button>
       <button class="mini-knop" data-neer="${i}" aria-label="lager" ${i === prio.length - 1 ? 'disabled' : ''}>↓</button>
-      <button class="mini-knop" data-tnieuwvak="${esc(v)}" aria-label="taak toevoegen">+</button></div>
-      ${open.concat(af).map(t => taakRij({ t, st: { klaar: !!t.klaar } })).join('')}</div>`;
+      <button class="mini-knop" data-tnieuwvak="${esc(v)}" aria-label="taak toevoegen">+</button>`, wanneerTekst)}
+      ${uit.has(v) ? items.map(x => x.html).join('') + open.concat(af).map(t => taakRij({ t, st: { klaar: !!t.klaar } })).join('')
+        + (!items.length && !open.length && !af.length ? '<div class="note" style="padding-left:8px">Niets open. + = taak toevoegen; voorbereiding vul je in bij een les in het rooster.</div>' : '') : ''}</div>`;
   };
+  // voorbereiding voor lessen die bij geen enkel vak passen
+  const overig = vbOpen.filter(x => !vakVanLes(x.les)).sort((a, b) => a.datum.localeCompare(b.datum))
+    .map(x => ({ datum: x.datum, open: 1, html: voorbRij(Object.assign({}, x, { wat: x.wat + '\n' + x.les }), true) }));
+  const overigGroep = overig.length ? `<div class="vakgroep">${klapKop('Overig', overig, [], '', '')}${uit.has('Overig') ? overig.map(x => x.html).join('') : ''}</div>` : '';
   return `<div class="todo-kol"><h2>Studie-to-do</h2><div class="card">
       ${eerst && eerst.taak ? `<div class="infobox" style="margin-top:0">Eerst: <b>${esc(eerst.vak)}</b> · ${esc(eerst.taak.wat)}</div>` : ''}
-      ${prio.map(vakGroep).join('') || '<div class="note">Voeg vakken toe bij ⚙︎.</div>'}
-      <div class="note">Bovenaan = hoogste prioriteit (↑ ↓). Bij een studieblok kijk je hier wat eerst moet.</div></div>
+      ${prio.map(vakGroep).join('') || '<div class="note">Voeg vakken toe bij ⚙︎.</div>'}${overigGroep}
+      <div class="note">Bovenaan = hoogste prioriteit (↑ ↓). Tik op een vak om te zien wat je ervoor moet doen en wanneer.</div></div>
     </div><div class="todo-kol">
     <h2>Persoonlijke to-do</h2><div class="card">
       <div class="todo-sub">${maandag(s) === maandag(vandaag()) ? 'Deze week' : 'Week ' + weekNr(s)}</div>
@@ -4443,7 +4589,20 @@ function takenKaarten(){
       ${mnd.map(taakRij).join('') || '<div class="note">Nog geen taken voor deze maand.</div>'}
       <button class="btn ghost small" data-tnieuw="maand" style="margin-top:4px">+ Taak voor deze maand</button></div></div>`;
 }
+const TODO_OPEN_KEY = 'planner-todo-open';   // welke vakken in de studie-to-do zijn uitgeklapt (per apparaat)
 function takenKnoppen(){
+  document.querySelectorAll('[data-tklap]').forEach(b => b.onclick = () => {
+    const uit = new Set(opslag.get(TODO_OPEN_KEY) || []), v = b.dataset.tklap;
+    uit.has(v) ? uit.delete(v) : uit.add(v); opslag.set(TODO_OPEN_KEY, [...uit]); render();
+  });
+  document.querySelectorAll('[data-tdvink]').forEach(b => b.onclick = () => {
+    const d = D.deadlines.find(x => x.id === b.dataset.tdvink); if (!d || b.classList.contains('bezig')) return;
+    tril(); b.classList.add('bezig'); zetDeadlineKlaar(d, true);
+    toastActie('Afgevinkt ✓ ' + deadlineNaam(d), 'Ongedaan maken', () => zetDeadlineKlaar(d, false));
+  });
+  document.querySelectorAll('[data-tdl]').forEach(el => el.onclick = () => openDeadline(D.deadlines.find(x => x.id === el.dataset.tdl)));
+  document.querySelectorAll('[data-ttent]').forEach(el => el.onclick = () => openTentamen((D.tentamens || []).find(x => x.id === el.dataset.ttent)));
+  voorbKnoppen();
   document.querySelectorAll('[data-tvink]').forEach(b => b.onclick = () => vinkTaak((D.taken || []).find(t => t.id === b.dataset.tvink)));
   document.querySelectorAll('[data-taak]').forEach(el => el.onclick = () => openTaak((D.taken || []).find(t => t.id === el.dataset.taak)));
   document.querySelectorAll('[data-tnieuw]').forEach(b => b.onclick = () => openTaak(null, { lijst: b.dataset.tnieuw }));
