@@ -355,7 +355,7 @@
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
 // Verhoog bij elke wijziging (jjjj.mm.dd, eventueel met -2, -3 als er op één dag meer updates zijn).
-const APP_VERSIE = '2026.12.03-3';
+const APP_VERSIE = '2026.12.03-4';
 const SERVER_MIN = '2026.11.30-1';    // deze app verwacht minstens deze Code.gs-versie (rooster, lessen verbergen, extra agenda, gat tussen lessen, reistijd, taken na vaste tijd, basisweek, voorbereiding per les)
 
 // ================= data & helpers =================
@@ -1510,7 +1510,7 @@ function deadlineKaart(s){
   const zicht = uit ? open : urgent, verborgen = open.length - zicht.length;
   const kop = open.length ? `<button class="dlkop" id="dlKlap" aria-expanded="${uit}">${uit ? '▾' : '▸'} Deadlines <span class="sub">(${open.length})</span></button>` : 'Deadlines';
   return `<h2>${kop}</h2><div class="card">
-    ${zicht.map(d => `<div class="dl ${dagenTot(s,d.datum)<=2?'urgent':''}"><button class="vink" data-dk="${d.id}" aria-label="klaar">✓</button>
+    ${zicht.map(d => `<div class="dl ${dagenTot(s,d.datum)<=2?'urgent':''}"><button class="vink" data-dk="${d.id}" aria-label="klaar"></button>
       <div class="grow" data-de="${d.id}" style="cursor:pointer"><div class="name">${esc(deadlineNaam(d))}</div><div class="sub">${dagKort(d.datum)} · ${esc(d.tijd||'')}</div></div>
       <div class="wanneer">${wanneer(s,d)}</div></div>`).join('')}
     ${!open.length ? '<div class="note">Geen deadlines in de komende 2 weken.</div>'
@@ -1523,7 +1523,7 @@ function deadlineKnoppen(){
   document.querySelectorAll('[data-dk]').forEach(b => b.onclick = () => {
     const d = D.deadlines.find(x=>x.id===b.dataset.dk);
     if (!d || b.classList.contains('bezig')) return;
-    tril(); b.classList.add('bezig');
+    tril(); b.classList.add('bezig'); b.textContent = '✓';   // meteen zien dat de tik is aangekomen
     zetDeadlineKlaar(d, true);
     toastActie('Afgevinkt ✓ ' + deadlineNaam(d), 'Ongedaan maken', () => { zetDeadlineKlaar(d, false); toast('Weer open: ' + deadlineNaam(d)); });
   });
