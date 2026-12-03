@@ -355,7 +355,7 @@
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
 // Verhoog bij elke wijziging (jjjj.mm.dd, eventueel met -2, -3 als er op één dag meer updates zijn).
-const APP_VERSIE = '2026.12.03-1';
+const APP_VERSIE = '2026.12.03-3';
 const SERVER_MIN = '2026.11.30-1';    // deze app verwacht minstens deze Code.gs-versie (rooster, lessen verbergen, extra agenda, gat tussen lessen, reistijd, taken na vaste tijd, basisweek, voorbereiding per les)
 
 // ================= data & helpers =================
@@ -802,8 +802,15 @@ function maakWeekPlan(ma){
              cap: Math.min(Math.max(0, maxDag * er - les.uren - dienst - extra), maxStudie * er),
              split: vakVerdeling(m), gedaanVak, gedaan: Object.values(gedaanVak).reduce((x, y) => x + y, 0),
              gamed: Number(dagRij.gamen) || 0,
-             klaar: vakken.filter(v => klaarOp(v, s)), doel: 0, perVak: {} };
+             klaar: vakken.filter(v => klaarOp(v, s)), bij: {}, doel: 0, perVak: {} };
   });
+  // "lessen bij" (zie lessenBij): vanaf vandaag t/m de volgende les van het vak; gewone Klaar gaat voor
+  vakken.forEach(v => {
+    const lb = lessenBij(v); if (!lb) return;
+    dagen.forEach(d => { if (d.s >= nu && d.s <= lb.tot && !d.klaar.includes(v)) d.bij[v] = bijDeel(v, d.s); });
+  });
+  // vak telt die dag als "niets te doen": klaar, of lessen bij zonder deadline/tentamen
+  const niets = (d, v) => d.klaar.includes(v) || d.bij[v] === 0;
   // 1. zelfstudie voor de week: schooltijd (naar rato van de dagen die tellen) min lessen
   const somGew = 5 + 2 * wkGew, schoolDagen = dagen.filter(d => d.school);
   const schooltijd = schoolDagen.reduce((t, d) => t + (Number(i.schoolUren) || 0) * d.gewicht / somGew * d.er, 0);
@@ -831,14 +838,20 @@ function maakWeekPlan(ma){
     rest = Math.max(0, zelf - open.reduce((t, d) => t + d.doel, 0));
   } else rest = zelf;
   const tekort = rest > 0.05 ? rest : 0;
-  // 3. per vak, en "klaar": die tijd naar de andere vakken; alles klaar = vrije tijd
+  // 3. per vak, en "klaar": die tijd naar de andere vakken; alles klaar = vrije tijd.
+  //    "Lessen bij": het vak houdt deel d.bij[v] van zijn tijd (0 = zoals klaar), de rest gaat naar de andere vakken.
   dagen.forEach(d => {
     vakken.forEach(v => d.perVak[v] = d.doel * (d.split[v] || 0));
-    d.allesKlaar = vakken.length > 0 && vakken.every(v => d.klaar.includes(v));
-    if (!d.klaar.length) return;
+    d.allesKlaar = vakken.length > 0 && vakken.every(v => niets(d, v));
+    const minder = vakken.filter(v => d.klaar.includes(v) || v in d.bij);
+    if (!minder.length) return;
     let vrijgekomen = 0;
-    d.klaar.forEach(v => { const nieuw = Math.min(d.perVak[v], d.gedaanVak[v] || 0); vrijgekomen += d.perVak[v] - nieuw; d.perVak[v] = nieuw; });
-    const openV = vakken.filter(v => !d.klaar.includes(v)), som = openV.reduce((t, v) => t + (d.split[v] || 0), 0);
+    minder.forEach(v => {
+      const hou = d.klaar.includes(v) ? 0 : d.bij[v];
+      const nieuw = Math.min(d.perVak[v], Math.max(d.perVak[v] * hou, d.gedaanVak[v] || 0));
+      vrijgekomen += d.perVak[v] - nieuw; d.perVak[v] = nieuw;
+    });
+    const openV = vakken.filter(v => !minder.includes(v)), som = openV.reduce((t, v) => t + (d.split[v] || 0), 0);
     if (som > 0) openV.forEach(v => d.perVak[v] += vrijgekomen * d.split[v] / som);
     d.doel = vakken.reduce((t, v) => t + d.perVak[v], 0);
   });
@@ -846,19 +859,38 @@ function maakWeekPlan(ma){
   dagen.forEach(d => { d.plan = Object.assign({}, d.perVak); d.planTot = d.doel; });
   const t = dagen.findIndex(d => d.s === nu);
   if (t >= 0) {
-    const verder = dagen.slice(t);
+    const verder = dagen.slice(t), overschot = {};
     vakken.forEach(v => {
       let achter = 0;
       for (let k = 0; k < t; k++) achter += dagen[k].perVak[v] - (dagen[k].gedaanVak[v] || 0);
-      if (dagen[t].klaar.includes(v)) achter = Math.min(achter, 0);   // klaar = niets meer te doen, ook niet van eerder
+      if (niets(dagen[t], v)) achter = Math.min(achter, 0);             // klaar = niets meer te doen, ook niet van eerder
+      else if (v in dagen[t].bij && achter > 0) achter *= dagen[t].bij[v]; // lessen bij: achterstand naar rato
       const toekomst = verder.reduce((x, d) => x + d.perVak[v], 0), restV = Math.max(0, toekomst + achter);
+      overschot[v] = Math.max(0, -(toekomst + achter));               // meer gedaan dan er deze week voor dit vak over was
       if (toekomst > 0.001) { verder.forEach(d => d.plan[v] = restV * d.perVak[v] / toekomst); return; }
       // niets meer gepland voor dit vak, maar wel achterstand: verdelen over dagen waarop het vak niet klaar is
-      const kand = verder.filter(d => d.school && d.gewicht > 0 && d.vrij > 0.01 && !d.klaar.includes(v));
+      const kand = verder.filter(d => d.school && d.gewicht > 0 && d.vrij > 0.01 && !niets(d, v));
       const q = kand.reduce((x, d) => x + d.gewicht * d.vrij, 0);
       verder.forEach(d => d.plan[v] = q && kand.includes(d) ? restV * d.gewicht * d.vrij / q : 0);
     });
     verder.forEach(d => d.planTot = vakken.reduce((x, v) => x + d.plan[v], 0));
+    // 4b. het totaal telt (sinds 2026.12.03-3). De verdeling per vak is een richtlijn: wat je méér deed dan er voor een
+    //     vak over was, en studie buiten je vakken (losse deadlines/tentamens), maakt de rest van de week voor álle
+    //     vakken lichter, naar rato (elk vak dezelfde factor). Vandaag telt mee: buiten je vakken, en per vak alleen
+    //     wat boven de hele rest van de week voor dat vak uitkomt (de rest verwerkt het per-vak-plan morgen al).
+    const buitenVakken = d => Object.keys(d.gedaanVak).reduce((x, v) => x + (vakken.includes(v) ? 0 : d.gedaanVak[v]), 0);
+    let teveel = vakken.reduce((x, v) => x + overschot[v], 0);
+    for (let k = 0; k <= t; k++) teveel += buitenVakken(dagen[k]);
+    vakken.forEach(v => {
+      const restV = verder.reduce((x, d) => x + d.plan[v], 0);
+      teveel += Math.max(0, (dagen[t].gedaanVak[v] || 0) - restV);
+    });
+    const restTot = verder.reduce((x, d) => x + d.planTot, 0);
+    dagen.totaalMinder = Math.min(teveel, restTot);
+    if (teveel > 0.01 && restTot > 0.01) {
+      const f = Math.max(0, 1 - teveel / restTot);
+      verder.forEach(d => { vakken.forEach(v => d.plan[v] *= f); d.planTot *= f; });
+    }
     // nooit meer dan je maximum per dag: wat erboven komt (meestal inhaalwerk) schuift naar dagen met ruimte
     const extraV = {}; vakken.forEach(v => extraV[v] = 0);
     verder.forEach(d => {
@@ -878,7 +910,7 @@ function maakWeekPlan(ma){
         const bij = extra * d.gewicht * (d.cap - d.planTot) / q, past = Math.min(bij, d.cap - d.planTot);
         over += bij - past;
         // in dezelfde verhouding als de vakken die moesten wijken (geen vak dat op die dag klaar is)
-        const open = vakken.filter(v => !d.klaar.includes(v) && extraV[v] > 0), som = open.reduce((x, v) => x + extraV[v], 0);
+        const open = vakken.filter(v => !niets(d, v) && extraV[v] > 0), som = open.reduce((x, v) => x + extraV[v], 0);
         if (som > 0) { open.forEach(v => d.plan[v] += past * extraV[v] / som); d.planTot += past; } else over += past;
       });
       extra = over;
@@ -892,7 +924,20 @@ function maakWeekPlan(ma){
     const nuMin = new Date().getHours() * 60 + new Date().getMinutes();
     const restVandaag = Math.max(0, Math.min(1, (b - Math.max(a, nuMin)) / (b - a)));
     const nodig = dagen.slice(t).reduce((x, d, k) => x + Math.max(0, d.planTot - (k === 0 ? d.gedaan : 0)), 0);
-    const vrij = dagen.slice(t).reduce((x, d, k) => x + (k === 0 ? Math.max(0, d.vrij - d.gedaan) * restVandaag : d.vrij), 0);
+    // je eigen blokken die geen studie zijn (sport, taak, coderen, anders) nemen ook tijd in (sinds 2026.12.03-3):
+    // vrije tijd = hoogstens wat er op de klok over is na lessen, diensten, afspraken, reistijd en die blokken
+    const blokUrenNa = (s, vanaf) => blokken().filter(x => x.datum === s && x.soort !== 'studie')
+      .reduce((x, bl) => { const m = minuten(bl); return x + Math.max(0, m.e - Math.max(m.b, vanaf)) / 60; }, 0);
+    // alleen dagen waarop je volgens je instellingen studeert (weekend "nee" = geen studietijd, vakantie zonder tentamen ook niet)
+    const vrij = dagen.slice(t).reduce((x, d, k) => {
+      if (k > 0 && !(d.school && d.gewicht > 0)) return x;
+      if (k === 0) {
+        const klok = Math.max(0, (b - Math.max(a, nuMin)) / 60 - blokUrenNa(d.s, nuMin));
+        return x + Math.min(Math.max(0, d.vrij - d.gedaan) * restVandaag, klok);
+      }
+      const klok = Math.max(0, ((b - a) / 60) * d.er - d.les - d.dienst - d.extra - blokUrenNa(d.s, 0));
+      return x + Math.min(d.vrij, klok);
+    }, 0);
     tekortNu = Math.max(nodig - vrij > 0.25 ? nodig - vrij : 0, dagen.inhaalTekort || 0);
   }
   // 5. gametijd (A): je dagdeel komt vrij naar rato van je dagplan. Niet gebruikt schuift door, maar het
@@ -1371,9 +1416,10 @@ function planKaart(s){
   const wp = weekPlan(maandag(s)), d = wp.dagen.find(x => x.s === s), nu = vandaag();
   const plan = s >= nu ? d.plan : d.perVak, tot = s >= nu ? d.planTot : d.doel;
   const rij = v => {
-    const k = klaarOp(v, s), p = plan[v] || 0, g = d.gedaanVak[v] || 0;
-    if (p < 0.01 && g < 0.01 && !k) return '';
-    return `<div class="m"><div class="row"><div class="grow">${esc(v)}${k ? ` <span class="badge">✓ klaar${k.tot > s ? ' t/m ' + dagKort(k.tot) : ''}</span>` : ''}</div>
+    const k = klaarOp(v, s), p = plan[v] || 0, g = d.gedaanVak[v] || 0, b = d.bij[v];
+    if (p < 0.01 && g < 0.01 && !k && b === undefined) return '';
+    const bijBadge = !k && b !== undefined ? ` <span class="badge">📝 lessen bij${b ? ' · ' + Math.round(b * 100) + '%' : ''}</span>` : '';
+    return `<div class="m"><div class="row"><div class="grow">${esc(v)}${k ? ` <span class="badge">✓ klaar${k.tot > s ? ' t/m ' + dagKort(k.tot) : ''}</span>` : ''}${bijBadge}</div>
         <div class="mv">${uMin(g)}${k ? '' : ' / ' + uD(p)}</div>
         ${k ? `<button class="btn ghost small" data-klaarweg="${esc(k.id)}">ongedaan</button>` : `<button class="btn sec small" data-klaar="${esc(v)}">Klaar</button>`}</div>
       ${k ? '' : `<div class="meter ${g >= p - 0.01 ? 'good' : ''}"><i style="width:${p > 0.01 ? Math.min(100, g / p * 100) : 100}%"></i></div>`}</div>`;
@@ -1391,7 +1437,9 @@ function planKaart(s){
   const meld = [];
   if (d.allesKlaar) meld.push(['okbox', 'Alles klaar 🎉 De rest van de dag is vrij, en je gametijd ook.']);
   else if (d.school && tot > 0.01 && d.gedaan >= tot - 0.01) meld.push(['okbox', 'Studie van deze dag af ✓ Je gametijd is vrij.']);
-  const tekort = s === nu ? wp.tekortNu : s > nu ? wp.tekort : 0;
+  // deze week (vanaf vandaag): de stand van nu; een latere week: het plan van die week
+  const tekort = s < nu ? 0 : wp.dagen.some(x => x.s === nu) ? wp.tekortNu : wp.tekort;
+  if (s >= nu && wp.dagen.totaalMinder > 0.05 && d.school) meld.push(['note', `Deze week al ${uMin(wp.dagen.totaalMinder)} extra gestudeerd (meer dan gepland voor een vak, of buiten je vakken): de rest van de week is daardoor lichter.`]);
   if (tekort) meld.push(['alert', `Je studie past deze week niet: ±${uD(tekort)} te weinig tijd${wp.dienst ? ` (${u(wp.dienst)} u diensten deze week)` : ''}. Schuif of ruil een dienst als het kan.`]);
   if (d.school && d.gewicht > 0 && d.lesOnbekend) meld.push(['note', 'Lesrooster van deze dag onbekend: je studiedoel kan te hoog zijn.']);
   const leeg = !d.school ? (d.vak.soort === 'zomer' ? 'Zomervakantie: geen studie gepland.' : 'Vakantie: geen studie meer gepland.')
@@ -1399,7 +1447,8 @@ function planKaart(s){
   return `<h2>Studieplan ${s === nu ? 'vandaag' : dagKort(s)} <span class="sub">${uMin(d.gedaan)} / ${uD(tot)}</span></h2>
     <div class="card">${rijen || `<div class="note" style="margin:0">${leeg}</div>`}
       ${meld.map(([c, t]) => `<div class="${c}">${t}</div>`).join('')}
-      <div class="note">Klaar = niets meer te doen voor dat vak. De tijd gaat naar je andere vakken; is alles klaar, dan is het vrije tijd.</div></div>`;
+      <div class="note">Klaar = niets meer te doen voor dat vak. De tijd gaat naar je andere vakken; is alles klaar, dan is het vrije tijd.</div>
+      ${Object.keys(d.bij).length ? `<div class="note">📝 Lessen bij = alle voorbereiding van dat vak is af, tot en met de volgende les. Het vak houdt alleen tijd (${bijProcent()}%, ⚙︎ → Studie) voor een open deadline of een tentamen in de toetsweekperiode.</div>` : ''}</div>`;
 }
 function planKnoppen(s){
   document.querySelectorAll('[data-klaar]').forEach(b => b.onclick = () => {
@@ -2568,6 +2617,7 @@ function renderWeek(){
 const VELDEN = {
   studie: [['schoolUren','Schooltijd per week, inclusief lessen (uur)'],['maxStudieDag','Maximaal zelfstudie per dag (uur)'],['maxPerDag','Maximaal school + werk per dag (uur)'],
            ['lesGat','Gat tussen twee lessen telt als bezet tot (min)'],
+           ['lessenBijProcent','Alle voorbereiding van een vak af: tijd die het vak houdt voor een open deadline of tentamen (%)'],
            ['weekendProcent','Weekenddag telt voor (% van een doordeweekse dag, bij "lichter")']],
   toetsweek: [['toetsweekDagen','Aantal dagen vóór een tentamen (0 = uit)'],['toetsweekAandeel','Deel van je studietijd voor tentamenvakken (%)'],['toetsweekGameMax','Gamen per week in de toetsweekmodus (uur)']],
   vakantie: [['vakantieStudie','Studiedoel per week in een schoolvakantie (uur; zomervakantie = 0)'],['vakantieGameDag','Gamen per dag in vakanties (uur, hoeft niet verdiend)']],
@@ -2579,7 +2629,7 @@ const VELDEN = {
          ['vakantieWerkExtra','Extra werkuren per vakantieweek (bovenop je maanddoel)']],
 };
 // Nieuwe instellingen die een oudere Code.gs nog niet kent: deze waarde tonen in plaats van "undefined".
-const NIEUW_STD = { lesGat: 30, reisSchool: 0 };
+const NIEUW_STD = { lesGat: 30, reisSchool: 0, lessenBijProcent: 50 };
 const veldenKaart = (i, sleutel) => `<div class="card">${VELDEN[sleutel].map(([k,l]) =>
   `<div class="row line"><div class="grow">${l}</div><input data-k="${k}" inputmode="decimal" value="${String(i[k] ?? NIEUW_STD[k] ?? '').replace('.',',')}" style="width:92px;text-align:right"></div>`).join('')}</div>`;
 /** Extra agenda's: namen (instelling extraAgenda, met komma's) + welke níet meetellen (extraNietTellen). */
@@ -3474,10 +3524,46 @@ function bewaarVoorb(l, wat, klaar){
   const id = voorbId(l), oud = D.voorbereiding, nr = ++voorbNr;
   wat = String(wat || '').trim();
   D.voorbereiding = oud.filter(v => v.id !== id).concat(wat ? [{ id, datum: l.datum, les: l.titel, wat, klaar: !!klaar }] : []);
+  PLAN = { D: null, L: null, E: null, nu: '', w: {} };   // studieplan opnieuw uitrekenen ("lessen bij" kan veranderen)
   render();
   voorbWacht = voorbWacht.then(() => api('bewaarVoorbereiding', { datum: l.datum, les: l.titel, wat, klaar: !!klaar }))
     .then(d => { if (nr === voorbNr) { D = d; achtergrondRender(); } })
-    .catch(() => { if (nr === voorbNr) { D.voorbereiding = oud; render(); } });
+    .catch(() => { if (nr === voorbNr) { D.voorbereiding = oud; PLAN = { D: null, L: null, E: null, nu: '', w: {} }; render(); } });
+}
+
+// ================= LESSEN BIJ (sinds 2026.12.03-2) =================
+// Heb je alle voorbereiding van een vak afgevinkt, dan ben je "bij" met de lessen van dat vak, tot en met de
+// eerstvolgende les. In die tijd krijgt het vak in je studieplan alleen nog tijd voor een open deadline (hoe ver weg
+// ook) of een tentamen binnen de toetsweekperiode (⚙︎ → Toetsweekmodus): dan houdt het een deel (⚙︎ → Studie,
+// standaard 50%). Zonder deadline/tentamen werkt het als Klaar: de tijd gaat naar je andere vakken.
+// Eigen taken tellen niet mee. Niets wordt opgeslagen: de app rekent het steeds opnieuw uit, dus vink je iets weer
+// open of vul je nieuwe voorbereiding in, dan is "lessen bij" vanzelf weg.
+const bijProcent = () => { const x = I().lessenBijProcent; return x === undefined || x === '' ? 50 : Math.max(0, Math.min(100, Number(x) || 0)); };
+/** Datums met een les van vak v: lesrooster-agenda (zonder verborgen lessen) + datums met een voorbereiding voor v. */
+function lesDatumsVan(v){
+  const ds = new Set();
+  if (LESSEN && !LESSEN.fout) { const r = lesRegels(); (LESSEN.lessen || []).forEach(l => { if (vakVanLes(l.titel) === v && !lesVerborgen(l, r)) ds.add(l.datum); }); }
+  D.voorbereiding.forEach(x => { if (vakVanLes(x.les) === v) ds.add(x.datum); });
+  return [...ds].sort();
+}
+/**
+ * Is vak v (vanaf vandaag gezien) "lessen bij"? Geeft { tot } (t/m welke datum) of null.
+ * Voorwaarden: er staat voor v geen open voorbereiding, én de voorbereiding van de vorige les van v
+ * (of een latere) is afgevinkt. Een vak waarvoor je nooit voorbereiding invult, is dus nooit "lessen bij".
+ */
+function lessenBij(v){
+  if (!voorbKlaarOnline()) return null;
+  const nu = vandaag(), vb = D.voorbereiding.filter(x => vakVanLes(x.les) === v);
+  if (!vb.length || vb.some(x => !x.klaar)) return null;
+  const ds = lesDatumsVan(v), vorige = ds.filter(d => d <= nu).pop(), volgende = ds.find(d => d > nu);
+  if (!vb.some(x => x.datum >= (vorige || plus(nu, -14)))) return null;
+  return { tot: volgende || plus(nu, 6) };   // volgende les onbekend: deze week
+}
+/** Deel van de tijd dat vak v op dag s houdt als hij "lessen bij" is: bijProcent bij een open deadline of een tentamen in de toetsweekperiode, anders 0. */
+function bijDeel(v, s){
+  const dl = D.deadlines.some(d => !d.klaar && (d.vak || d.wat) === v);
+  const m = toetsweek(s), tent = !!m && m.alle.some(x => x.t.vak.toLowerCase().includes(v.toLowerCase()));
+  return dl || tent ? bijProcent() / 100 : 0;
 }
 
 /** Eerstvolgende dag na s met lessen (binnen wat er is opgehaald, max 14 dagen vooruit). */
