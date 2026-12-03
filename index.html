@@ -355,7 +355,7 @@
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
 // Verhoog bij elke wijziging (jjjj.mm.dd, eventueel met -2, -3 als er op één dag meer updates zijn).
-const APP_VERSIE = '2026.12.03-6';
+const APP_VERSIE = '2026.12.03-7';
 const SERVER_MIN = '2026.11.30-1';    // deze app verwacht minstens deze Code.gs-versie (rooster, lessen verbergen, extra agenda, gat tussen lessen, reistijd, taken na vaste tijd, basisweek, voorbereiding per les)
 
 // ================= data & helpers =================
@@ -1507,19 +1507,22 @@ function deadlineKaart(s){
   const later = D.deadlines.filter(d => !d.klaar && dagenTot(s, d.datum) > 14).length;
   const uit = opslag.get(DL_OPEN_KEY) === '1';
   const urgent = open.filter(d => dagenTot(s, d.datum) <= 2);
-  const zicht = uit ? open : urgent, verborgen = open.length - zicht.length;
+  const zichtOpen = uit ? open : urgent, verborgen = open.length - zichtOpen.length;
   // afgevinkt op dag s (sinds 2026.12.03-5, kolom klaarOp; oudere Code.gs bewaart die niet): vandaag tot het eind van de dag,
   // op eerdere dagen om terug te kijken
   const gedaan = D.deadlines.filter(d => d.klaar && d.klaarOp === s);   // ook op eerdere dagen: terugkijken
+  // afgevinkte staan op hun plek (datumvolgorde) tussen de open deadlines, en altijd zichtbaar, ook ingeklapt
+  const zicht = zichtOpen.concat(gedaan).sort((a,b)=>(a.datum+a.tijd).localeCompare(b.datum+b.tijd));
   const kop = open.length ? `<button class="dlkop" id="dlKlap" aria-expanded="${uit}">${uit ? '▾' : '▸'} Deadlines <span class="sub">(${open.length})</span></button>` : 'Deadlines';
   return `<h2>${kop}</h2><div class="card">
-    ${zicht.map(d => `<div class="dl ${dagenTot(s,d.datum)<=2?'urgent':''}"><button class="vink" data-dk="${d.id}" aria-label="klaar"></button>
+    ${zicht.map(d => d.klaar
+      ? `<div class="dl klaar"><button class="vink" data-dkweg="${d.id}" aria-label="weer open">✓</button>
+      <div class="grow" data-de="${d.id}" style="cursor:pointer"><div class="name">${esc(deadlineNaam(d))}</div><div class="sub">${dagKort(d.datum)} · ${s === vandaag() ? 'vandaag afgevinkt' : 'afgevinkt op deze dag'}</div></div></div>`
+      : `<div class="dl ${dagenTot(s,d.datum)<=2?'urgent':''}"><button class="vink" data-dk="${d.id}" aria-label="klaar"></button>
       <div class="grow" data-de="${d.id}" style="cursor:pointer"><div class="name">${esc(deadlineNaam(d))}</div><div class="sub">${dagKort(d.datum)} · ${esc(d.tijd||'')}</div></div>
       <div class="wanneer">${wanneer(s,d)}</div></div>`).join('')}
-    ${gedaan.map(d => `<div class="dl klaar"><button class="vink" data-dkweg="${d.id}" aria-label="weer open">✓</button>
-      <div class="grow" data-de="${d.id}" style="cursor:pointer"><div class="name">${esc(deadlineNaam(d))}</div><div class="sub">${dagKort(d.datum)} · ${s === vandaag() ? 'vandaag afgevinkt' : 'afgevinkt op deze dag'}</div></div></div>`).join('')}
     ${!open.length ? `<div class="note">Geen ${gedaan.length ? 'open ' : ''}deadlines in de komende 2 weken.</div>`
-      : verborgen ? `<button class="btn ghost small dlmeer" id="dlMeer">▸ nog ${verborgen} ${verborgen === 1 ? 'deadline' : 'deadlines'} deze 2 weken${!zicht.length ? ` · eerstvolgende ${esc(deadlineNaam(open[0]))}, ${wanneer(s, open[0])}` : ''}</button>`
+      : verborgen ? `<button class="btn ghost small dlmeer" id="dlMeer">▸ nog ${verborgen} ${verborgen === 1 ? 'deadline' : 'deadlines'} deze 2 weken${!zichtOpen.length ? ` · eerstvolgende ${esc(deadlineNaam(open[0]))}, ${wanneer(s, open[0])}` : ''}</button>`
       : uit && urgent.length < open.length ? `<button class="btn ghost small dlmeer" id="dlMeer">▴ minder tonen</button>` : ''}
     <div class="row" style="margin-top:6px"><button class="btn ghost small" id="dlAlle">Alle deadlines${later?' (+'+later+' later)':''}</button>
       <div class="grow"></div><button class="btn sec small" id="dlNieuw">+ Deadline</button></div></div>`;
