@@ -355,7 +355,7 @@
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
 // Verhoog bij elke wijziging (jjjj.mm.dd, eventueel met -2, -3 als er op één dag meer updates zijn).
-const APP_VERSIE = '2026.12.03-4';
+const APP_VERSIE = '2026.12.03-6';
 const SERVER_MIN = '2026.11.30-1';    // deze app verwacht minstens deze Code.gs-versie (rooster, lessen verbergen, extra agenda, gat tussen lessen, reistijd, taken na vaste tijd, basisweek, voorbereiding per les)
 
 // ================= data & helpers =================
@@ -1508,12 +1508,17 @@ function deadlineKaart(s){
   const uit = opslag.get(DL_OPEN_KEY) === '1';
   const urgent = open.filter(d => dagenTot(s, d.datum) <= 2);
   const zicht = uit ? open : urgent, verborgen = open.length - zicht.length;
+  // afgevinkt op dag s (sinds 2026.12.03-5, kolom klaarOp; oudere Code.gs bewaart die niet): vandaag tot het eind van de dag,
+  // op eerdere dagen om terug te kijken
+  const gedaan = D.deadlines.filter(d => d.klaar && d.klaarOp === s);   // ook op eerdere dagen: terugkijken
   const kop = open.length ? `<button class="dlkop" id="dlKlap" aria-expanded="${uit}">${uit ? '▾' : '▸'} Deadlines <span class="sub">(${open.length})</span></button>` : 'Deadlines';
   return `<h2>${kop}</h2><div class="card">
     ${zicht.map(d => `<div class="dl ${dagenTot(s,d.datum)<=2?'urgent':''}"><button class="vink" data-dk="${d.id}" aria-label="klaar"></button>
       <div class="grow" data-de="${d.id}" style="cursor:pointer"><div class="name">${esc(deadlineNaam(d))}</div><div class="sub">${dagKort(d.datum)} · ${esc(d.tijd||'')}</div></div>
       <div class="wanneer">${wanneer(s,d)}</div></div>`).join('')}
-    ${!open.length ? '<div class="note">Geen deadlines in de komende 2 weken.</div>'
+    ${gedaan.map(d => `<div class="dl klaar"><button class="vink" data-dkweg="${d.id}" aria-label="weer open">✓</button>
+      <div class="grow" data-de="${d.id}" style="cursor:pointer"><div class="name">${esc(deadlineNaam(d))}</div><div class="sub">${dagKort(d.datum)} · ${s === vandaag() ? 'vandaag afgevinkt' : 'afgevinkt op deze dag'}</div></div></div>`).join('')}
+    ${!open.length ? `<div class="note">Geen ${gedaan.length ? 'open ' : ''}deadlines in de komende 2 weken.</div>`
       : verborgen ? `<button class="btn ghost small dlmeer" id="dlMeer">▸ nog ${verborgen} ${verborgen === 1 ? 'deadline' : 'deadlines'} deze 2 weken${!zicht.length ? ` · eerstvolgende ${esc(deadlineNaam(open[0]))}, ${wanneer(s, open[0])}` : ''}</button>`
       : uit && urgent.length < open.length ? `<button class="btn ghost small dlmeer" id="dlMeer">▴ minder tonen</button>` : ''}
     <div class="row" style="margin-top:6px"><button class="btn ghost small" id="dlAlle">Alle deadlines${later?' (+'+later+' later)':''}</button>
@@ -1526,6 +1531,12 @@ function deadlineKnoppen(){
     tril(); b.classList.add('bezig'); b.textContent = '✓';   // meteen zien dat de tik is aangekomen
     zetDeadlineKlaar(d, true);
     toastActie('Afgevinkt ✓ ' + deadlineNaam(d), 'Ongedaan maken', () => { zetDeadlineKlaar(d, false); toast('Weer open: ' + deadlineNaam(d)); });
+  });
+  document.querySelectorAll('[data-dkweg]').forEach(b => b.onclick = () => {
+    const d = D.deadlines.find(x => x.id === b.dataset.dkweg);
+    if (!d || b.classList.contains('bezig')) return;
+    tril(); b.classList.add('bezig'); b.textContent = '';
+    zetDeadlineKlaar(d, false); toast('Weer open: ' + deadlineNaam(d));
   });
   document.querySelectorAll('[data-de]').forEach(el => el.onclick = () => openDeadline(D.deadlines.find(x=>x.id===el.dataset.de)));
   if ($('#dlNieuw')) $('#dlNieuw').onclick = () => openDeadline(null);
@@ -1540,13 +1551,13 @@ function deadlineKnoppen(){
  */
 const dlRij = {}, dlLaatste = {};
 function zetDeadlineKlaar(d, klaar){
-  const x = Object.assign({}, d, {klaar});
+  const x = Object.assign({}, d, {klaar, klaarOp: klaar ? vandaag() : ''});   // klaarOp: wanneer afgevinkt (kaart Deadlines)
   const nr = (dlLaatste[d.id] || 0) + 1; dlLaatste[d.id] = nr;
   D.deadlines = D.deadlines.map(y => y.id === d.id ? x : y); render();
   dlRij[d.id] = (dlRij[d.id] || Promise.resolve()).then(() => api('bewaarDeadline', x)).then(res => {
     if (dlLaatste[d.id] === nr) { D = res; achtergrondRender(); }
   }).catch(() => {
-    if (dlLaatste[d.id] === nr) { D.deadlines = D.deadlines.map(y => y.id === d.id ? Object.assign({}, y, {klaar: !klaar}) : y); render(); }
+    if (dlLaatste[d.id] === nr) { D.deadlines = D.deadlines.map(y => y.id === d.id ? Object.assign({}, y, {klaar: !klaar, klaarOp: d.klaarOp || ''}) : y); render(); }
   });
 }
 function alleDeadlines(){
@@ -2422,9 +2433,28 @@ function roosterTekst(ma){
   if (vakAf.length) regels.push('Studietaken afgerond: ' + vakAf.map(t => t.vak + ': ' + t.wat).join(', '));
   const vakOpen = tk.filter(t => t.lijst === 'vak' && !t.klaar);
   if (vakOpen.length) regels.push('Studietaken nog open: ' + vakOpen.length + ' (eerst: ' + (eersteStudie() && eersteStudie().taak ? eersteStudie().vak + ' · ' + eersteStudie().taak.wat : '-') + ')');
+  const af = afgerondPerDag(ma);
+  if (af) regels.push(af);
   const dagen = dagIndelingTekst(ma);
   if (dagen) regels.push(dagen);
   return regels.join('\n');
+}
+/**
+ * Per dag (t/m vandaag) hoeveel studie en wat je afvinkte: deadlines en voorbereiding (sinds 2026.12.03-6, via klaarOp;
+ * van vóór die versie is de afvinkdatum onbekend). Studietaken staan al apart bij "Studietaken afgerond".
+ */
+function afgerondPerDag(ma){
+  const nu = vandaag(), regels = [];
+  for (let k = 0; k < 7; k++) {
+    const s = plus(ma, k); if (s > nu) break;
+    const st = Object.values(studieOp(s)).reduce((x, y) => x + y, 0), delen = [];
+    D.deadlines.filter(d => d.klaar && d.klaarOp === s).forEach(d => delen.push('⏰ ' + deadlineNaam(d)));
+    (D.voorbereiding || []).filter(v => v.klaar && v.klaarOp === s)
+      .forEach(v => delen.push('📝 ' + (vakVanLes(v.les) || v.les) + ': ' + v.wat.split('\n')[0]));
+    if (st < 0.01 && !delen.length) { regels.push(`- ${dagKort(s)}: niets`); continue; }
+    regels.push(`- ${dagKort(s)}: studie ${uMin(st)}` + (delen.length ? ' · ' + delen.join(' · ') : ''));
+  }
+  return regels.length && regels.some(r => !r.endsWith(': niets')) ? 'Afgerond per dag:\n' + regels.join('\n') : '';
 }
 /**
  * Per dag wat vastligt en hoeveel tijd er over is, voor het planningsproject (Claude), zodat dat zonder screenshot
@@ -3523,10 +3553,13 @@ function bewaarVoorb(l, wat, klaar){
   if (!voorbKlaarOnline()) return toast('Werk eerst je Code.gs bij (⚙︎ → Versie)');
   const id = voorbId(l), oud = D.voorbereiding, nr = ++voorbNr;
   wat = String(wat || '').trim();
-  D.voorbereiding = oud.filter(v => v.id !== id).concat(wat ? [{ id, datum: l.datum, les: l.titel, wat, klaar: !!klaar }] : []);
+  // klaarOp (sinds 2026.12.03-6): wanneer afgevinkt; blijft staan als je de tekst van iets wat al klaar was aanpast
+  const vorig = oud.find(v => v.id === id);
+  const klaarOp = klaar ? (vorig && vorig.klaar && vorig.klaarOp ? vorig.klaarOp : vandaag()) : '';
+  D.voorbereiding = oud.filter(v => v.id !== id).concat(wat ? [{ id, datum: l.datum, les: l.titel, wat, klaar: !!klaar, klaarOp }] : []);
   PLAN = { D: null, L: null, E: null, nu: '', w: {} };   // studieplan opnieuw uitrekenen ("lessen bij" kan veranderen)
   render();
-  voorbWacht = voorbWacht.then(() => api('bewaarVoorbereiding', { datum: l.datum, les: l.titel, wat, klaar: !!klaar }))
+  voorbWacht = voorbWacht.then(() => api('bewaarVoorbereiding', { datum: l.datum, les: l.titel, wat, klaar: !!klaar, klaarOp }))
     .then(d => { if (nr === voorbNr) { D = d; achtergrondRender(); } })
     .catch(() => { if (nr === voorbNr) { D.voorbereiding = oud; PLAN = { D: null, L: null, E: null, nu: '', w: {} }; render(); } });
 }
@@ -3599,11 +3632,14 @@ function voorbKaart(s){
   const beginVan = v => (voorbItem(v) || {}).begin || '';
   const volgend = volgDag ? vb.filter(v => v.datum === volgDag).sort((a, b) => beginVan(a).localeCompare(beginVan(b))) : [];
   const laat = s === nu ? vb.filter(v => !v.klaar && v.datum < nu).length : 0;
-  if (!vandaagOpen.length && !volgend.length && !laat) return '';
+  // op deze dag afgevinkt (ook op eerdere dagen, om terug te kijken), behalve wat hierboven al staat
+  const afgevinkt = vb.filter(v => v.klaar && v.klaarOp === s && !volgend.includes(v));
+  if (!vandaagOpen.length && !volgend.length && !laat && !afgevinkt.length) return '';
   const kop = t => `<div class="sub" style="margin:2px 0 4px"><b>${t}</b></div>`;
   return `<h2>Voorbereiding</h2><div class="card">
     ${vandaagOpen.length ? kop('Vandaag nog') + vandaagOpen.map(v => voorbRij(v)).join('') : ''}
     ${volgend.length ? kop(volgDag === plus(s, 1) ? 'Morgen' : dagKort(volgDag)) + volgend.map(v => voorbRij(v)).join('') : ''}
+    ${afgevinkt.length ? kop(s === nu ? 'Vandaag afgevinkt' : 'Afgevinkt op deze dag') + afgevinkt.map(v => voorbRij(v, true)).join('') : ''}
     ${laat ? `<button class="btn ghost small" id="vbLaat" style="color:var(--warn)">⚠ ${laat} te laat · bekijk in je studie-to-do →</button>` : ''}
   </div>`;
 }
