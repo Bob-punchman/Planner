@@ -355,7 +355,7 @@
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
 // Verhoog bij elke wijziging (jjjj.mm.dd, eventueel met -2, -3 als er op één dag meer updates zijn).
-const APP_VERSIE = '2026.12.05-1';
+const APP_VERSIE = '2026.12.05-4';
 const SERVER_MIN = '2026.11.30-1';    // deze app verwacht minstens deze Code.gs-versie (rooster, lessen verbergen, extra agenda, gat tussen lessen, reistijd, taken na vaste tijd, basisweek, voorbereiding per les)
 
 // ================= data & helpers =================
@@ -1152,8 +1152,31 @@ async function timerActie(knop, nieuweTimer, melding, fn, ...args){
   finally { timerBezig = false; achtergrondRender(); }
   if (weiger) verversVanServer(true);   // server weigerde (bijv. "Er loopt al een timer"): echte stand ophalen
 }
+/**
+ * Duwtje bij de gametimer: staat er vandaag studie in je plan en heb je nog niets gestudeerd, dan eerst een vraag.
+ * Ook wat je met + invulde telt als gestudeerd (daar is geen tijd van nodig). Geen plan vandaag = geen vraag.
+ * Je kunt altijd "Toch gamen" kiezen: het is een vraag, geen slot.
+ */
+function eerstStuderen(){
+  const s = vandaag(), gedaan = Object.values(studieOp(s)).reduce((a, b) => a + b, 0);
+  let plan = 0;
+  try { plan = studieVanDag(s).plan; } catch(e) {}      // lessen nog niet binnen: plan onbekend, dan geen vraag
+  return plan > 0.01 && gedaan < 0.01 ? plan : 0;
+}
 function timerKnoppen(){
   const start = (soort, vak, knop) => {
+    const plan = soort === 'gamen' ? eerstStuderen() : 0;
+    if (!plan) return startNu(soort, vak, knop);
+    const eerst = eersteStudie(), vakEerst = eerst && eerst.vak;
+    sheet(`<h3>Eerst studeren?</h3>
+      <div class="sub">Je hebt vandaag nog niet gestudeerd (studieplan vandaag: ${uMin(plan)}). Gamen is de beloning voor daarna.</div>
+      <div style="height:12px"></div>
+      ${vakEerst ? `<button class="btn" id="dStudie">▶ Eerst studie: ${esc(vakEerst)}</button>` : `<button class="btn" id="dStudie">Eerst studeren</button>`}
+      <button class="btn ghost" id="dGamen">Toch gamen</button>`);
+    $('#dStudie').onclick = () => { closeSheet(); if (vakEerst) startNu('studie', vakEerst, null); };
+    $('#dGamen').onclick = () => { closeSheet(); startNu(soort, vak, knop); };
+  };
+  const startNu = (soort, vak, knop) => {
     const nu = Date.now(), vrij = soort === 'gamen' ? gameVandaag() : 0;
     // gamen: agendamelding op het moment dat je vrije gametijd op is (server zet hem in je agenda "Planner")
     const meldOp = soort === 'gamen' && vrij > 1 / 60 ? nu + vrij * 36e5 : 0;
@@ -1186,6 +1209,8 @@ function timerKnoppen(){
     $('#tOk').onclick = async () => {
       const m = num($('#tMin').value); if (isNaN(m) || m < 0) return toast('Vul minuten in');
       const btn = $('#tOk'); btn.disabled = true; btn.textContent = 'Opslaan…'; tril();
+      // eerst wat je bij Invullen nog niet had opgeslagen, anders gaat dat verloren (laadInv hieronder leest de sheet opnieuw)
+      if (viesDag()) await nuOpslaan();
       // t.start mee: de server controleert of dit nog dezelfde timer is als die op de server
       try { D = await api('stopTimer', m, t.start); closeSheet(); laadInv(); render(); toast('Opgeslagen ✓ ' + uMin(m/60)); }
       catch(e){
@@ -1318,6 +1343,7 @@ function renderVandaag(){
     ${(d => toetsBanner(d.modus, d, 'vandaag') + vrijBanner(d, 'vandaag'))(dagDoel(dag))}
     ${indelingHtml('vandaag', [
       { id: 'timer', naam: 'Timer', html: timerHtml() },
+      { id: 'tijdlijn', naam: 'Tijdlijn', html: tijdlijnKaart(dag) },
       { id: 'studieplan', naam: 'Studieplan', html: planKaart(dag) },
       { id: 'gametijd', naam: 'Gametijd', html: gameKaart(dag) },
       { id: 'tentamen', naam: 'Volgende tentamen', html: t ? `<div class="card count"><div class="grow"><div class="sub">Volgende tentamen</div><div class="name">${esc(t.vak)}${zelfdeDag ? ` <span class="sub">+${zelfdeDag} op dezelfde dag</span>` : ''}</div>
@@ -1364,6 +1390,7 @@ function renderVandaag(){
 
   indelingKnoppen('vandaag');
   timerKnoppen();
+  tijdlijnKnoppen(dag);
   planKnoppen(dag);
   deadlineKnoppen();
   voorbKnoppen();
@@ -2447,6 +2474,8 @@ function roosterTekst(ma){
   if (vakOpen.length) regels.push('Studietaken nog open: ' + vakOpen.length + ' (eerst: ' + (eersteStudie() && eersteStudie().taak ? eersteStudie().vak + ' · ' + eersteStudie().taak.wat : '-') + ')');
   const af = afgerondPerDag(ma);
   if (af) regels.push(af);
+  const tl = tijdlijnTekst(ma);
+  if (tl) regels.push(tl);
   const dagen = dagIndelingTekst(ma);
   if (dagen) regels.push(dagen);
   return regels.join('\n');
@@ -2467,6 +2496,123 @@ function afgerondPerDag(ma){
     regels.push(`- ${dagKort(s)}: studie ${uMin(st)}` + (delen.length ? ' · ' + delen.join(' · ') : ''));
   }
   return regels.length && regels.some(r => !r.endsWith(': niets')) ? 'Afgerond per dag:\n' + regels.join('\n') : '';
+}
+// ================= TIJDLIJN: WAT DEED JE WANNEER =================
+// Bronnen met een tijd: timersessies (tabblad Sessies, sinds server 2026.12.05-2) en afgevinkte rooster-blokken
+// waarvan de tijd is bijgeteld (gelogd > 0; bij "tijd al gelogd (timer)" staat de timersessie er al).
+// Wat je met + bij Invullen erbij zet heeft geen tijd en staat er dus niet in.
+const TL_TEKEN = { studie: '📚', gamen: '🎮', coderen: '💻', sport: '🏃' };
+/** Alles met een begin- en eindtijd op dag s, gesorteerd op begin. */
+function tijdlijnOp(s){
+  const uit = (D.sessies || []).filter(x => x.datum === s)
+    .map(x => ({ id: x.id, begin: x.begin, eind: x.eind, soort: x.soort, naam: x.vak, min: x.minuten, blok: false }));
+  (D.blokken || []).filter(b => b.datum === s && b.klaar && b.gelogd > 0)
+    .forEach(b => uit.push({ begin: b.begin, eind: b.eind, soort: b.soort, naam: b.vak || b.wat, min: Math.round(b.gelogd * 60), blok: true }));
+  return uit.sort((p, q) => p.begin.localeCompare(q.begin));      // 'uu:mm' als tekst sorteert goed
+}
+/**
+ * Tijdlijn per dag (t/m vandaag) voor het weekoverzicht, plus de vraag: kwam gamen na het studeren?
+ * Een gamedag = een dag met een gametimer. "Eerst gestudeerd" = er begon studie vóór de eerste keer gamen.
+ */
+function tijdlijnTekst(ma){
+  const nu = vandaag(), regels = [], gameDagen = [], eerstGamen = [];
+  for (let k = 0; k < 7; k++) {
+    const s = plus(ma, k); if (s > nu) break;
+    const tl = tijdlijnOp(s); if (!tl.length) continue;
+    regels.push(`- ${dagKort(s)}: ` + tl.map(x => `${x.begin}–${x.eind} ${TL_TEKEN[x.soort] || ''} ${x.soort}${x.naam ? ' ' + x.naam : ''}`
+      + ` (${uMin(x.min / 60)}${x.blok ? ', blok' : ''})`).join(' · '));
+    const game = tl.find(x => x.soort === 'gamen');
+    if (game) {
+      gameDagen.push(s);
+      if (!tl.some(x => x.soort === 'studie' && x.begin < game.begin)) eerstGamen.push(s);
+    }
+  }
+  if (!regels.length) return '';
+  const telling = gameDagen.length
+    ? `\nGamen na studie: op ${gameDagen.length - eerstGamen.length} van ${gameDagen.length} gamedagen eerst gestudeerd`
+      + (eerstGamen.length ? ` (gamen eerst: ${eerstGamen.map(dagKort).join(', ')})` : '')
+    : '';
+  return 'Tijdlijn (timer en afgevinkte blokken; wat je met + invult heeft geen tijd):\n' + regels.join('\n') + telling;
+}
+// ---------- tijdlijn-kaart op Vandaag ----------
+const sessiesOnline = () => !!(D && Array.isArray(D.sessies));
+const sessieToevoegenKan = () => !!(D && versieMin(D.versie, '2026.12.05-3'));
+/** Kaart: wat je op dag s deed, op volgorde. Tik op een timersessie = bekijken/verwijderen. */
+function tijdlijnKaart(s){
+  if (!sessiesOnline()) return `<h2>Tijdlijn</h2><div class="card"><div class="note">Werk eerst je Code.gs bij (⚙︎ → Versie) voor de tijdlijn.</div></div>`;
+  const tl = tijdlijnOp(s), game = tl.find(x => x.soort === 'gamen');
+  const rijen = tl.map(x => `<div class="row line" ${x.id ? `data-sessie="${esc(x.id)}" style="cursor:pointer"` : ''}>
+      <div class="sub" style="min-width:92px">${x.begin}–${x.eind}</div>
+      <div class="grow">${TL_TEKEN[x.soort] || ''} ${esc(x.soort === 'studie' ? (x.naam || 'studie') : x.soort)}</div>
+      <div class="sub">${uMin(x.min / 60)}${x.blok ? ' · blok' : ''}</div></div>`).join('');
+  const oordeel = !game ? '' : tl.some(x => x.soort === 'studie' && x.begin < game.begin)
+    ? '<div class="note">✓ Eerst gestudeerd, daarna gegamed.</div>' : '<div class="note">Gamen kwam vóór studie.</div>';
+  return `<h2>Tijdlijn</h2><div class="card">
+    ${rijen || `<div class="empty">Nog niets met een tijd${s === vandaag() ? ' vandaag' : ' op deze dag'}.</div>`}
+    ${oordeel}
+    ${sessieToevoegenKan() ? '<button class="btn ghost small" id="tlNieuw" style="margin-top:6px">+ Achteraf toevoegen</button>' : ''}
+    <div class="note">Timer en afgevinkte blokken. Wat je met + bij Invullen erbij zet heeft geen tijd: vergeten te timen? Voeg het achteraf toe.</div>
+  </div>`;
+}
+function tijdlijnKnoppen(s){
+  if ($('#tlNieuw')) $('#tlNieuw').onclick = () => openSessie(s);
+  document.querySelectorAll('[data-sessie]').forEach(el => el.onclick = () => {
+    const x = (D.sessies || []).find(y => y.id === el.dataset.sessie); if (x) sessieVenster(x); });
+}
+/** Een timersessie bekijken en eventueel verwijderen (de tijd gaat er dan ook af). */
+function sessieVenster(x){
+  sheet(`<h3>${TL_TEKEN[x.soort] || ''} ${esc(x.soort === 'studie' ? x.vak : x.soort)}</h3>
+    <div class="sub">${dagKort(x.datum)} · ${x.begin}–${x.eind} · ${uMin(x.minuten / 60)} opgeslagen</div>
+    <div style="height:12px"></div>
+    ${sessieToevoegenKan() ? '<button class="btn danger" id="sDel">Verwijderen</button><div class="note">Verwijderen haalt de sessie uit de tijdlijn én trekt de tijd weer af van die dag.</div>' : ''}
+    <button class="btn ghost" id="sTerug">Sluiten</button>`);
+  $('#sTerug').onclick = closeSheet;
+  if ($('#sDel')) $('#sDel').onclick = async () => {
+    const k = $('#sDel'); if (!k.dataset.zeker) { k.dataset.zeker = 1; k.textContent = 'Tik nog een keer: verwijderen'; return; }
+    k.disabled = true; k.textContent = 'Verwijderen…';
+    try {
+      if (viesDag()) await nuOpslaan();
+      D = await api('verwijderSessie', x.id); closeSheet(); if (!viesDag()) laadInv(); render(); toast('Verwijderd');
+    } catch(e) { k.disabled = false; k.textContent = 'Verwijderen'; }
+  };
+}
+/** Achteraf toevoegen: soort, vak, datum, begin en eind. Telt op bij die dag, net als de timer. */
+function openSessie(datum){
+  let soort = 'studie';
+  const vakken = alleVakken(), eerst = eersteStudie();
+  sheet(`<h3>Achteraf toevoegen</h3>
+    <div class="seg" id="sSoort"><button data-v="studie" class="on">Studie</button><button data-v="gamen">Gamen</button><button data-v="coderen">Coderen</button></div>
+    <div id="sVakRij"><label class="f">Vak</label><select id="sVak">
+      ${vakken.map(v => `<option ${eerst && v === eerst.vak ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></div>
+    <label class="f">Datum</label><input type="date" id="sDatum" value="${datum}">
+    <div class="row"><div class="grow"><label class="f">Begin</label><input type="time" id="sBegin"></div>
+      <div class="grow"><label class="f">Eind</label><input type="time" id="sEind"></div></div>
+    <div class="note" id="sInfo"></div>
+    <button class="btn" id="sOk">Opslaan</button><button class="btn ghost" id="sAnn">Annuleren</button>`);
+  const info = () => {
+    $('#sVakRij').style.display = soort === 'studie' ? '' : 'none';
+    const x = { begin: $('#sBegin').value, eind: $('#sEind').value };
+    $('#sInfo').textContent = !/^\d{2}:\d{2}$/.test(x.begin) || !/^\d{2}:\d{2}$/.test(x.eind) ? 'Vul begin- en eindtijd in.'
+      : 'Duur: ' + uMin(blokUren(x)) + (mins(x.eind) <= mins(x.begin) ? ' (tot na middernacht)' : '') + '. Wordt opgeteld bij die dag.';
+  };
+  document.querySelectorAll('#sSoort button').forEach(k => k.onclick = () => {
+    soort = k.dataset.v; document.querySelectorAll('#sSoort button').forEach(y => y.classList.toggle('on', y === k)); info(); });
+  ['#sBegin', '#sEind'].forEach(s => $(s).addEventListener('input', info));
+  info();
+  $('#sAnn').onclick = closeSheet;
+  $('#sOk').onclick = async () => {
+    const x = { datum: $('#sDatum').value, begin: $('#sBegin').value, eind: $('#sEind').value, soort,
+                vak: soort === 'studie' ? $('#sVak').value : '' };
+    if (!x.datum || !/^\d{2}:\d{2}$/.test(x.begin) || !/^\d{2}:\d{2}$/.test(x.eind)) return toast('Vul datum, begin- en eindtijd in');
+    if (x.begin === x.eind) return toast('Begin en eind zijn hetzelfde');
+    if (soort === 'studie' && !x.vak) return toast('Kies een vak');
+    const k = $('#sOk'); k.disabled = true; k.textContent = 'Opslaan…';
+    try {
+      if (viesDag()) await nuOpslaan();      // eerst je niet-opgeslagen invoer, anders overschrijft die straks deze tijd
+      D = await api('voegSessieToe', x); closeSheet(); if (!viesDag()) laadInv(); render();
+      toast('Toegevoegd ✓ ' + uMin(blokUren(x)));
+    } catch(e) { k.disabled = false; k.textContent = 'Opslaan'; }
+  };
 }
 /**
  * Per dag wat vastligt en hoeveel tijd er over is, voor het planningsproject (Claude), zodat dat zonder screenshot
