@@ -355,7 +355,7 @@
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
 // Verhoog bij elke wijziging (jjjj.mm.dd, eventueel met -2, -3 als er op één dag meer updates zijn).
-const APP_VERSIE = '2026.12.03-7';
+const APP_VERSIE = '2026.12.05-1';
 const SERVER_MIN = '2026.11.30-1';    // deze app verwacht minstens deze Code.gs-versie (rooster, lessen verbergen, extra agenda, gat tussen lessen, reistijd, taken na vaste tijd, basisweek, voorbereiding per les)
 
 // ================= data & helpers =================
@@ -490,7 +490,9 @@ async function verstuurWachtrij(){
         achtergrondRender(); toast('Offline wijzigingen opgeslagen ✓'); } catch(e) {}
 }
 window.addEventListener('online', verstuurWachtrij);
+let apiTeller = 0;                       // telt elk verzoek, zodat verversVanServer ziet of er intussen iets veranderde
 function api(fn, ...args){
+  apiTeller++;
   if (!IN_GOOGLE && OFFLINE_FN.includes(fn) && (opslag.get(WACHT_KEY) || []).length) return inWachtrij(fn, args);
   return roep(fn, args).catch(e => {
     if (!IN_GOOGLE && OFFLINE_FN.includes(fn) && isNetwerkFout(e)) return inWachtrij(fn, args);
@@ -1144,9 +1146,11 @@ async function timerActie(knop, nieuweTimer, melding, fn, ...args){
   tril(); if (knop) knop.classList.add('bezig');
   const oud = D.timer;
   timerBezig = true; D.timer = nieuweTimer; render(); if (melding) toast(melding);
+  let weiger = false;
   try { D = await api(fn, ...args); }
-  catch(e){ D.timer = oud; }            // api() heeft de foutmelding al getoond
+  catch(e){ D.timer = oud; weiger = !isNetwerkFout(e); }   // api() heeft de foutmelding al getoond
   finally { timerBezig = false; achtergrondRender(); }
+  if (weiger) verversVanServer(true);   // server weigerde (bijv. "Er loopt al een timer"): echte stand ophalen
 }
 function timerKnoppen(){
   const start = (soort, vak, knop) => {
@@ -1182,8 +1186,13 @@ function timerKnoppen(){
     $('#tOk').onclick = async () => {
       const m = num($('#tMin').value); if (isNaN(m) || m < 0) return toast('Vul minuten in');
       const btn = $('#tOk'); btn.disabled = true; btn.textContent = 'Opslaan…'; tril();
-      try { D = await api('stopTimer', m); closeSheet(); laadInv(); render(); toast('Opgeslagen ✓ ' + uMin(m/60)); }
-      catch(e){ btn.disabled = false; btn.textContent = 'Opslaan'; }
+      // t.start mee: de server controleert of dit nog dezelfde timer is als die op de server
+      try { D = await api('stopTimer', m, t.start); closeSheet(); laadInv(); render(); toast('Opgeslagen ✓ ' + uMin(m/60)); }
+      catch(e){
+        if (isNetwerkFout(e)) { btn.disabled = false; btn.textContent = 'Opslaan'; return; }   // geen internet: later nog eens
+        // de server weigerde (verouderde timer): de echte stand ophalen, zodat je ziet wat er nu loopt
+        closeSheet(); await verversVanServer(true);
+      }
     };
   };
 }
@@ -3410,6 +3419,30 @@ document.addEventListener('visibilitychange', () => {
   if (viesRefl()) reflNuOpslaan();
 });
 window.addEventListener('pagehide', bewaarConcept);
+
+// ================= VERVERSEN BIJ TERUGKOMEN =================
+// De app haalt alles op bij het opstarten. Staat hij lang open (pc: autostart), dan kan de stand verouderd raken,
+// bijv. een timer die je op je telefoon al stopte. Daarom: kom je terug in het venster en is de laatste keer
+// ophalen langer dan VERVERS_MS geleden, dan stil opnieuw ophalen.
+const VERVERS_MS = 60 * 1000;
+let laatstOpgehaald = Date.now(), verversBezig = false;
+async function verversVanServer(altijd){
+  if (verversBezig || !D) return;
+  if (!altijd && Date.now() - laatstOpgehaald < VERVERS_MS) return;
+  if (timerBezig || opslaanBezig || (opslag.get(WACHT_KEY) || []).length) return;   // er loopt al iets: niet storen
+  verversBezig = true;
+  const teller = apiTeller;
+  try {
+    const d = await roep('haalAlles', []);
+    if (apiTeller !== teller || timerBezig || opslaanBezig) return;   // intussen iets opgeslagen: dat antwoord is nieuwer
+    D = d; laatstOpgehaald = Date.now();
+    if (!IN_GOOGLE) opslag.set(CACHE_KEY, d);
+    achtergrondRender();             // wacht vanzelf als je iets aan het invullen bent (bezig / viesDag)
+  } catch(e) {}                      // geen verbinding: dan blijft de oude stand staan
+  finally { verversBezig = false; }
+}
+window.addEventListener('focus', () => verversVanServer());
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') verversVanServer(); });
 window.addEventListener('beforeunload', e => { bewaarConcept(); if (viesDag() || viesRefl() || (sheetVies && sheetVies())) { e.preventDefault(); e.returnValue = ''; } });
 /** Bij openen: was er nog een concept? Dan terugzetten zodat je kunt opslaan of verwerpen. */
 function herstelConcept(){
