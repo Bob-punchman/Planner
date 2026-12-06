@@ -355,7 +355,7 @@
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
 // Verhoog bij elke wijziging (jjjj.mm.dd, eventueel met -2, -3 als er op één dag meer updates zijn).
-const APP_VERSIE = '2026.12.05-4';
+const APP_VERSIE = '2026.12.06-1';
 const SERVER_MIN = '2026.11.30-1';    // deze app verwacht minstens deze Code.gs-versie (rooster, lessen verbergen, extra agenda, gat tussen lessen, reistijd, taken na vaste tijd, basisweek, voorbereiding per les)
 
 // ================= data & helpers =================
@@ -2498,73 +2498,145 @@ function afgerondPerDag(ma){
   return regels.length && regels.some(r => !r.endsWith(': niets')) ? 'Afgerond per dag:\n' + regels.join('\n') : '';
 }
 // ================= TIJDLIJN: WAT DEED JE WANNEER =================
-// Bronnen met een tijd: timersessies (tabblad Sessies, sinds server 2026.12.05-2) en afgevinkte rooster-blokken
-// waarvan de tijd is bijgeteld (gelogd > 0; bij "tijd al gelogd (timer)" staat de timersessie er al).
+// Bronnen met een tijd:
+// - timersessies en wat je achteraf toevoegt (tabblad Sessies, sinds server 2026.12.05-2). Sinds 2026.12.06-1 ook soorten
+//   die nergens bij optellen (sport, huishouden, boodschappen, anders): alleen voor het beeld van je dag.
+// - afgevinkte rooster-blokken. Studie en coderen alleen als de tijd is bijgeteld (gelogd > 0; bij "tijd al gelogd (timer)"
+//   staat de timersessie er al). Sport, taak en anders tellen nergens bij, dus die altijd als ze afgevinkt zijn.
+// - lessen uit je lesrooster (sinds server 2026.12.06-1). Standaard "gegaan"; tik erop als je niet ging (tabblad Lesstatus).
 // Wat je met + bij Invullen erbij zet heeft geen tijd en staat er dus niet in.
-const TL_TEKEN = { studie: '📚', gamen: '🎮', coderen: '💻', sport: '🏃' };
-/** Alles met een begin- en eindtijd op dag s, gesorteerd op begin. */
-function tijdlijnOp(s){
+const TL_TEKEN = { studie: '📚', gamen: '🎮', coderen: '💻', sport: '🏃', huishouden: '🧹', boodschappen: '🛒', anders: '📌', taak: '✅', les: '🏫' };
+const SESSIE_SOORT = { studie: 'Studie', gamen: 'Gamen', coderen: 'Coderen', sport: 'Sport', huishouden: 'Huishouden', boodschappen: 'Boodschappen', anders: 'Anders…' };
+const TELT_MEE = ['studie', 'gamen', 'coderen'];                 // de rest is alleen voor de tijdlijn
+const lesstatusOnline = () => !!(D && Array.isArray(D.lesstatus));
+const extraSoortenKan = () => !!(D && versieMin(D.versie, '2026.12.06-1'));
+const lesId = (s, l) => s + '|' + l.begin + '|' + l.titel;
+const lesOvergeslagen = (s, l) => (D.lesstatus || []).some(x => x.id === lesId(s, l));
+/** Naam zoals hij in de tijdlijn staat. */
+function tlNaam(x){
+  if (x.soort === 'studie') return x.naam || 'studie';
+  if (x.soort === 'les') return x.naam;
+  if (x.naam && (x.soort === 'anders' || x.blok)) return x.naam;
+  return x.soort;
+}
+/** Alles met een begin- en eindtijd op dag s, gesorteerd op begin. metLessen = false: zonder lessen. */
+function tijdlijnOp(s, metLessen = true){
   const uit = (D.sessies || []).filter(x => x.datum === s)
     .map(x => ({ id: x.id, begin: x.begin, eind: x.eind, soort: x.soort, naam: x.vak, min: x.minuten, blok: false }));
-  (D.blokken || []).filter(b => b.datum === s && b.klaar && b.gelogd > 0)
-    .forEach(b => uit.push({ begin: b.begin, eind: b.eind, soort: b.soort, naam: b.vak || b.wat, min: Math.round(b.gelogd * 60), blok: true }));
+  (D.blokken || []).filter(b => b.datum === s && b.klaar && (b.gelogd > 0 || !['studie', 'coderen'].includes(b.soort)))
+    .forEach(b => uit.push({ begin: b.begin, eind: b.eind, soort: b.soort, naam: b.vak || b.wat,
+                            min: Math.round(blokUren(b) * 60), blok: true }));
+  if (metLessen && lesstatusOnline()) {
+    const lo = lessenOp(s);
+    if (lo && lo.lessen) lo.lessen.forEach(l => uit.push({ begin: l.begin, eind: l.eind, soort: 'les', naam: l.titel,
+      min: Math.round(blokUren(l) * 60), les: l, over: lesOvergeslagen(s, l) }));
+  }
   return uit.sort((p, q) => p.begin.localeCompare(q.begin));      // 'uu:mm' als tekst sorteert goed
 }
+/** Bij een overgeslagen les: wat deed je in die tijd (alles wat ermee overlapt, behalve andere lessen)? */
+function inPlaatsVan(tl, les){
+  const m = minuten(les);
+  return tl.filter(x => x.soort !== 'les').filter(x => { const y = minuten(x); return y.b < m.e && y.e > m.b; });
+}
+/** "Eerst gestudeerd?" alleen over studie en gamen (lessen tellen hier niet als studie). */
+function gamenNaStudie(tl){
+  const game = tl.find(x => x.soort === 'gamen');
+  if (!game) return null;
+  return tl.some(x => x.soort === 'studie' && x.begin < game.begin);
+}
 /**
- * Tijdlijn per dag (t/m vandaag) voor het weekoverzicht, plus de vraag: kwam gamen na het studeren?
- * Een gamedag = een dag met een gametimer. "Eerst gestudeerd" = er begon studie vóór de eerste keer gamen.
+ * Tijdlijn per dag (t/m vandaag) voor het weekoverzicht, plus: kwam gamen na het studeren, en welke lessen sloeg je over?
+ * Lessen waar je wel heen ging staan er niet in (dat zou elke dag hetzelfde rijtje zijn); overgeslagen lessen wel.
  */
 function tijdlijnTekst(ma){
-  const nu = vandaag(), regels = [], gameDagen = [], eerstGamen = [];
+  const nu = vandaag(), regels = [], gameDagen = [], eerstGamen = [], over = [];
   for (let k = 0; k < 7; k++) {
     const s = plus(ma, k); if (s > nu) break;
-    const tl = tijdlijnOp(s); if (!tl.length) continue;
-    regels.push(`- ${dagKort(s)}: ` + tl.map(x => `${x.begin}–${x.eind} ${TL_TEKEN[x.soort] || ''} ${x.soort}${x.naam ? ' ' + x.naam : ''}`
-      + ` (${uMin(x.min / 60)}${x.blok ? ', blok' : ''})`).join(' · '));
-    const game = tl.find(x => x.soort === 'gamen');
-    if (game) {
-      gameDagen.push(s);
-      if (!tl.some(x => x.soort === 'studie' && x.begin < game.begin)) eerstGamen.push(s);
-    }
+    const tl = tijdlijnOp(s).filter(x => x.soort !== 'les' || x.over); if (!tl.length) continue;
+    regels.push(`- ${dagKort(s)}: ` + tl.map(x => x.soort === 'les'
+        ? `${x.begin}–${x.eind} ${TL_TEKEN.les} les ${x.naam} OVERGESLAGEN`
+        : `${x.begin}–${x.eind} ${TL_TEKEN[x.soort] || ''} ${x.soort}${x.naam && x.naam !== x.soort ? ' ' + x.naam : ''}`
+          + ` (${uMin(x.min / 60)}${x.blok ? ', blok' : ''}${TELT_MEE.includes(x.soort) ? '' : ', telt niet mee'})`).join(' · '));
+    const g = gamenNaStudie(tl);
+    if (g !== null) { gameDagen.push(s); if (!g) eerstGamen.push(s); }
+    tl.filter(x => x.soort === 'les').forEach(x => {
+      const ipv = inPlaatsVan(tl, x);
+      over.push(`${dagKort(s)} ${x.naam} → ${ipv.length ? ipv.map(y => tlNaam(y)).join(', ') : 'niets met een tijd vastgelegd'}`);
+    });
   }
   if (!regels.length) return '';
   const telling = gameDagen.length
     ? `\nGamen na studie: op ${gameDagen.length - eerstGamen.length} van ${gameDagen.length} gamedagen eerst gestudeerd`
       + (eerstGamen.length ? ` (gamen eerst: ${eerstGamen.map(dagKort).join(', ')})` : '')
     : '';
-  return 'Tijdlijn (timer en afgevinkte blokken; wat je met + invult heeft geen tijd):\n' + regels.join('\n') + telling;
+  const lessen = over.length ? `\nLessen overgeslagen: ${over.length} (wat ik in die tijd deed: ${over.join('; ')})` : '';
+  return 'Tijdlijn (timer, achteraf toegevoegd, afgevinkte blokken en overgeslagen lessen; wat je met + invult heeft geen tijd):\n'
+    + regels.join('\n') + telling + lessen;
 }
 // ---------- tijdlijn-kaart op Vandaag ----------
 const sessiesOnline = () => !!(D && Array.isArray(D.sessies));
 const sessieToevoegenKan = () => !!(D && versieMin(D.versie, '2026.12.05-3'));
-/** Kaart: wat je op dag s deed, op volgorde. Tik op een timersessie = bekijken/verwijderen. */
+/** Kaart: wat je op dag s deed, op volgorde. Tik op een sessie = bekijken/verwijderen, op een les = overgeslagen ja/nee. */
 function tijdlijnKaart(s){
   if (!sessiesOnline()) return `<h2>Tijdlijn</h2><div class="card"><div class="note">Werk eerst je Code.gs bij (⚙︎ → Versie) voor de tijdlijn.</div></div>`;
-  const tl = tijdlijnOp(s), game = tl.find(x => x.soort === 'gamen');
-  const rijen = tl.map(x => `<div class="row line" ${x.id ? `data-sessie="${esc(x.id)}" style="cursor:pointer"` : ''}>
+  const tl = tijdlijnOp(s), g = gamenNaStudie(tl);
+  const rijen = tl.map(x => {
+    const klik = x.id ? `data-sessie="${esc(x.id)}" style="cursor:pointer"` : x.les ? `data-les="${esc(x.begin + '|' + x.naam)}" style="cursor:pointer"` : '';
+    if (x.soort === 'les') return `<div class="row line" ${klik}>
       <div class="sub" style="min-width:92px">${x.begin}–${x.eind}</div>
-      <div class="grow">${TL_TEKEN[x.soort] || ''} ${esc(x.soort === 'studie' ? (x.naam || 'studie') : x.soort)}</div>
-      <div class="sub">${uMin(x.min / 60)}${x.blok ? ' · blok' : ''}</div></div>`).join('');
-  const oordeel = !game ? '' : tl.some(x => x.soort === 'studie' && x.begin < game.begin)
-    ? '<div class="note">✓ Eerst gestudeerd, daarna gegamed.</div>' : '<div class="note">Gamen kwam vóór studie.</div>';
+      <div class="grow sub" ${x.over ? 'style="text-decoration:line-through"' : ''}>${TL_TEKEN.les} ${esc(x.naam)}</div>
+      <div class="sub">${x.over ? '<b>niet gegaan</b>' : 'les'}</div></div>`;
+    return `<div class="row line" ${klik}>
+      <div class="sub" style="min-width:92px">${x.begin}–${x.eind}</div>
+      <div class="grow">${TL_TEKEN[x.soort] || ''} ${esc(tlNaam(x))}</div>
+      <div class="sub">${uMin(x.min / 60)}${x.blok ? ' · blok' : ''}</div></div>`;
+  }).join('');
+  const oordeel = g === null ? '' : g ? '<div class="note">✓ Eerst gestudeerd, daarna gegamed.</div>' : '<div class="note">Gamen kwam vóór studie.</div>';
+  const over = tl.filter(x => x.soort === 'les' && x.over).map(x => {
+    const ipv = inPlaatsVan(tl, x);
+    return `<div class="note">In plaats van ${esc(x.naam)}: ${ipv.length ? ipv.map(y => esc(tlNaam(y))).join(', ') : 'niets met een tijd vastgelegd'}.</div>`;
+  }).join('');
   return `<h2>Tijdlijn</h2><div class="card">
     ${rijen || `<div class="empty">Nog niets met een tijd${s === vandaag() ? ' vandaag' : ' op deze dag'}.</div>`}
-    ${oordeel}
+    ${oordeel}${over}
     ${sessieToevoegenKan() ? '<button class="btn ghost small" id="tlNieuw" style="margin-top:6px">+ Achteraf toevoegen</button>' : ''}
-    <div class="note">Timer en afgevinkte blokken. Wat je met + bij Invullen erbij zet heeft geen tijd: vergeten te timen? Voeg het achteraf toe.</div>
+    <div class="note">Timer, afgevinkte blokken${lesstatusOnline() ? ' en lessen (tik op een les als je niet ging)' : ''}. Wat je met + bij Invullen erbij zet heeft geen tijd: vergeten te timen? Voeg het achteraf toe.</div>
   </div>`;
 }
 function tijdlijnKnoppen(s){
   if ($('#tlNieuw')) $('#tlNieuw').onclick = () => openSessie(s);
   document.querySelectorAll('[data-sessie]').forEach(el => el.onclick = () => {
     const x = (D.sessies || []).find(y => y.id === el.dataset.sessie); if (x) sessieVenster(x); });
+  document.querySelectorAll('[data-les]').forEach(el => el.onclick = () => {
+    const lo = lessenOp(s), l = lo && lo.lessen && lo.lessen.find(y => y.begin + '|' + y.titel === el.dataset.les);
+    if (l) lesVenster(s, l); });
 }
-/** Een timersessie bekijken en eventueel verwijderen (de tijd gaat er dan ook af). */
-function sessieVenster(x){
-  sheet(`<h3>${TL_TEKEN[x.soort] || ''} ${esc(x.soort === 'studie' ? x.vak : x.soort)}</h3>
-    <div class="sub">${dagKort(x.datum)} · ${x.begin}–${x.eind} · ${uMin(x.minuten / 60)} opgeslagen</div>
+/** Een les op "niet gegaan" zetten, of weer terug op "gegaan" (de standaard). */
+function lesVenster(s, l){
+  const over = lesOvergeslagen(s, l);
+  sheet(`<h3>${TL_TEKEN.les} ${esc(l.titel)}</h3>
+    <div class="sub">${dagKort(s)} · ${l.begin}–${l.eind}${l.waar ? ' · ' + esc(l.waar) : ''}</div>
     <div style="height:12px"></div>
-    ${sessieToevoegenKan() ? '<button class="btn danger" id="sDel">Verwijderen</button><div class="note">Verwijderen haalt de sessie uit de tijdlijn én trekt de tijd weer af van die dag.</div>' : ''}
+    <button class="btn ${over ? '' : 'danger'}" id="lOk">${over ? 'Toch gegaan' : 'Niet gegaan'}</button>
+    <button class="btn ghost" id="lAnn">Sluiten</button>
+    <div class="note">${over ? 'Staat nu op niet gegaan.' : 'Een les telt als gegaan, tenzij je hem hier op niet gegaan zet.'} In de tijdlijn en je weekoverzicht zie je dan wat je in die tijd wél deed.</div>`);
+  $('#lAnn').onclick = closeSheet;
+  $('#lOk').onclick = async () => {
+    const k = $('#lOk'); k.disabled = true; k.textContent = 'Opslaan…';
+    try {
+      if (viesDag()) await nuOpslaan();      // niet-opgeslagen Invullen eerst, net als bij de sessies
+      D = await api('zetLesOvergeslagen', { datum: s, begin: l.begin, les: l.titel }, !over);
+      closeSheet(); if (!viesDag()) laadInv(); render(); toast(over ? 'Op gegaan gezet' : 'Op niet gegaan gezet');
+    } catch(e) { k.disabled = false; k.textContent = over ? 'Toch gegaan' : 'Niet gegaan'; }
+  };
+}
+/** Een sessie bekijken en eventueel verwijderen (telde hij mee, dan gaat die tijd er ook af). */
+function sessieVenster(x){
+  const telt = TELT_MEE.includes(x.soort);
+  sheet(`<h3>${TL_TEKEN[x.soort] || ''} ${esc(x.soort === 'studie' || x.soort === 'anders' ? x.vak : x.soort)}</h3>
+    <div class="sub">${dagKort(x.datum)} · ${x.begin}–${x.eind} · ${uMin(x.minuten / 60)}${telt ? ' opgeslagen' : ' (telt niet mee)'}</div>
+    <div style="height:12px"></div>
+    ${sessieToevoegenKan() ? `<button class="btn danger" id="sDel">Verwijderen</button><div class="note">Verwijderen haalt de sessie uit de tijdlijn${telt ? ' én trekt de tijd weer af van die dag' : ''}.</div>` : ''}
     <button class="btn ghost" id="sTerug">Sluiten</button>`);
   $('#sTerug').onclick = closeSheet;
   if ($('#sDel')) $('#sDel').onclick = async () => {
@@ -2576,36 +2648,44 @@ function sessieVenster(x){
     } catch(e) { k.disabled = false; k.textContent = 'Verwijderen'; }
   };
 }
-/** Achteraf toevoegen: soort, vak, datum, begin en eind. Telt op bij die dag, net als de timer. */
+/**
+ * Achteraf toevoegen: soort, vak (studie) of naam (anders), datum, begin en eind.
+ * Studie, gamen en coderen tellen op bij die dag, net als de timer; de andere soorten staan alleen in de tijdlijn.
+ */
 function openSessie(datum){
-  let soort = 'studie';
   const vakken = alleVakken(), eerst = eersteStudie();
+  const soorten = Object.keys(SESSIE_SOORT).filter(k => extraSoortenKan() || TELT_MEE.includes(k));
   sheet(`<h3>Achteraf toevoegen</h3>
-    <div class="seg" id="sSoort"><button data-v="studie" class="on">Studie</button><button data-v="gamen">Gamen</button><button data-v="coderen">Coderen</button></div>
+    <label class="f">Wat</label><select id="sSoort">${soorten.map(k => `<option value="${k}">${TL_TEKEN[k]} ${SESSIE_SOORT[k]}</option>`).join('')}</select>
     <div id="sVakRij"><label class="f">Vak</label><select id="sVak">
       ${vakken.map(v => `<option ${eerst && v === eerst.vak ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></div>
+    <div id="sNaamRij" style="display:none"><label class="f">Naam</label><input id="sNaam" maxlength="60" placeholder="bijv. koken"></div>
     <label class="f">Datum</label><input type="date" id="sDatum" value="${datum}">
     <div class="row"><div class="grow"><label class="f">Begin</label><input type="time" id="sBegin"></div>
       <div class="grow"><label class="f">Eind</label><input type="time" id="sEind"></div></div>
     <div class="note" id="sInfo"></div>
     <button class="btn" id="sOk">Opslaan</button><button class="btn ghost" id="sAnn">Annuleren</button>`);
+  const soort = () => $('#sSoort').value;
   const info = () => {
-    $('#sVakRij').style.display = soort === 'studie' ? '' : 'none';
+    $('#sVakRij').style.display = soort() === 'studie' ? '' : 'none';
+    $('#sNaamRij').style.display = soort() === 'anders' ? '' : 'none';
     const x = { begin: $('#sBegin').value, eind: $('#sEind').value };
     $('#sInfo').textContent = !/^\d{2}:\d{2}$/.test(x.begin) || !/^\d{2}:\d{2}$/.test(x.eind) ? 'Vul begin- en eindtijd in.'
-      : 'Duur: ' + uMin(blokUren(x)) + (mins(x.eind) <= mins(x.begin) ? ' (tot na middernacht)' : '') + '. Wordt opgeteld bij die dag.';
+      : 'Duur: ' + uMin(blokUren(x)) + (mins(x.eind) <= mins(x.begin) ? ' (tot na middernacht)' : '') + '. '
+        + (TELT_MEE.includes(soort()) ? 'Wordt opgeteld bij die dag.' : 'Telt nergens bij op, alleen in de tijdlijn.');
   };
-  document.querySelectorAll('#sSoort button').forEach(k => k.onclick = () => {
-    soort = k.dataset.v; document.querySelectorAll('#sSoort button').forEach(y => y.classList.toggle('on', y === k)); info(); });
+  $('#sSoort').onchange = info;
   ['#sBegin', '#sEind'].forEach(s => $(s).addEventListener('input', info));
   info();
   $('#sAnn').onclick = closeSheet;
   $('#sOk').onclick = async () => {
-    const x = { datum: $('#sDatum').value, begin: $('#sBegin').value, eind: $('#sEind').value, soort,
-                vak: soort === 'studie' ? $('#sVak').value : '' };
+    const sr = soort();
+    const x = { datum: $('#sDatum').value, begin: $('#sBegin').value, eind: $('#sEind').value, soort: sr,
+                vak: sr === 'studie' ? $('#sVak').value : sr === 'anders' ? $('#sNaam').value.trim() : '' };
     if (!x.datum || !/^\d{2}:\d{2}$/.test(x.begin) || !/^\d{2}:\d{2}$/.test(x.eind)) return toast('Vul datum, begin- en eindtijd in');
     if (x.begin === x.eind) return toast('Begin en eind zijn hetzelfde');
-    if (soort === 'studie' && !x.vak) return toast('Kies een vak');
+    if (sr === 'studie' && !x.vak) return toast('Kies een vak');
+    if (sr === 'anders' && !x.vak) return toast('Geef het een naam');
     const k = $('#sOk'); k.disabled = true; k.textContent = 'Opslaan…';
     try {
       if (viesDag()) await nuOpslaan();      // eerst je niet-opgeslagen invoer, anders overschrijft die straks deze tijd
