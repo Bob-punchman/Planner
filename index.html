@@ -136,6 +136,25 @@
     .inst-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;align-items:start}
   }
   @media (min-width: 900px) and (max-width: 1299px){ .inst-grid{grid-template-columns:repeat(2,minmax(0,1fr))} }
+  /* instellingen met menu (sinds 2026.12.10-3): alleen als het scherm smaller is dan 3 kolommen (< 1300 px).
+     inst-thuis = het menu; anders één blok (inst-open). De andere blokken zijn alleen verborgen (display:none),
+     zodat het automatisch opslaan alles blijft zien. */
+  .inst-menu, .inst-terug{display:none}
+  @media (max-width: 1299px){
+    .inst-met-menu.inst-thuis .inst-menu{display:block}
+    .inst-met-menu.inst-thuis .inst-grid{display:none}
+    .inst-met-menu:not(.inst-thuis) .inst-grid{display:block}
+    .inst-met-menu:not(.inst-thuis) .inst-groep,
+    .inst-met-menu:not(.inst-thuis) .inst-blok:not(.inst-open){display:none}
+    .inst-met-menu:not(.inst-thuis) .inst-terug{display:block}
+    .inst-met-menu:not(.inst-thuis) .inst-blok > h2:first-child{display:none}   /* titel staat al bovenin */
+  }
+  .inst-knoppen{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px}
+  @media (min-width: 600px){ .inst-knoppen{grid-template-columns:repeat(3,minmax(0,1fr))} }
+  .inst-knop{text-align:left;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--field);
+    color:var(--ink);font:inherit;font-size:15px;cursor:pointer;line-height:1.25}
+  .inst-knop:active{background:var(--accent-soft)}
+  .inst-terug{background:none;border:0;padding:2px 0 4px;font:inherit;font-size:15px;color:var(--accent);cursor:pointer}
   .dlkop{background:none;border:0;padding:0;font:inherit;color:inherit;letter-spacing:inherit;text-transform:inherit;cursor:pointer}
   .dlmeer{display:block;width:100%;text-align:left;padding:8px 0 2px;white-space:normal}
   .toast.actie{display:flex;align-items:center;gap:12px;pointer-events:auto}
@@ -356,7 +375,7 @@
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
 // Verhoog bij elke wijziging (jjjj.mm.dd, eventueel met -2, -3 als er op één dag meer updates zijn).
-const APP_VERSIE = '2026.12.10-2';
+const APP_VERSIE = '2026.12.10-3';
 const SERVER_MIN = '2026.11.30-1';    // deze app verwacht minstens deze Code.gs-versie (rooster, lessen verbergen, extra agenda, gat tussen lessen, reistijd, taken na vaste tijd, basisweek, voorbereiding per les)
 
 // ================= data & helpers =================
@@ -1063,7 +1082,7 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   if (b.dataset.v === view) return;
   verlaat(() => { view = b.dataset.v; basisEdit = null; if (view === 'week') wk = startWeek(); render(); window.scrollTo(0,0); });
 });
-$('#gear').onclick = () => openInstellingen();
+$('#gear').onclick = () => { instLaatste = null; openInstellingen(); };
 
 function render(){
   if (view === 'diensten') { view = 'maand'; maandTab = 'diensten'; }
@@ -3135,6 +3154,61 @@ function leesTijden(str){ const o={}; String(str).split(';').forEach(p=>{ const 
 function vakRij(v){ return `<div class="row line vakrow" data-oud="${esc(v.vak)}"><input class="vNaam grow" value="${esc(v.vak)}" placeholder="vak">
   <input class="vDoel" inputmode="decimal" value="${String(v.weekdoel).replace('.',',')}" style="width:64px;text-align:right"><span class="sub">deel</span>
   <button class="x vDel" aria-label="verwijderen">×</button></div>`; }
+// ================= INSTELLINGEN: MENU OP EEN KLEIN SCHERM =================
+// Op een scherm met 1 of 2 kolommen (< 1300 px) is de lijst lang. Daarom: eerst een menu met een knop per blok,
+// tik = alleen dat blok. Op de pc (3 kolommen) blijft alles naast elkaar. Elk blok = een <h2> met alles eronder tot de
+// volgende <h2> of groepskop; wat direct onder een groepskop staat (zonder <h2>) krijgt de naam van de groep.
+// We verbergen alleen (CSS): de velden blijven in de pagina, dus het automatisch opslaan merkt niets.
+let instLaatste = null;                                 // titel van het open blok; blijft bij opnieuw openen (bijv. na tentamen toevoegen)
+const instSmal = () => !!(window.matchMedia && matchMedia('(max-width: 1299px)').matches);
+function instMenu(){
+  const sh = $('.sheet'), grid = sh && sh.querySelector('.inst-grid');
+  if (!grid) return;
+  const groepen = [];
+  grid.querySelectorAll('.inst-kol').forEach(kol => {
+    let groep = null, blok = null;
+    Array.from(kol.children).forEach(el => {
+      if (el.classList.contains('inst-groep')) { groep = { naam: el.textContent.trim(), blokken: [] }; groepen.push(groep); blok = null; return; }
+      if (!groep) { groep = { naam: '', blokken: [] }; groepen.push(groep); }
+      if (el.tagName === 'H2' || !blok) {
+        blok = document.createElement('section'); blok.className = 'inst-blok';
+        blok.dataset.titel = el.tagName === 'H2' ? el.textContent.trim() : groep.naam;
+        el.before(blok); groep.blokken.push(blok.dataset.titel);
+      }
+      blok.appendChild(el);
+    });
+  });
+  // knoptekst: zonder uitleg tussen haakjes, bijv. "Vakken (verdeling van je studietijd)" → "Vakken"
+  const kort = t => t.replace(/\s*\(.*\)\s*$/, '').replace(/^\p{Extended_Pictographic}\uFE0F?\s*/u, '');   // ook zonder emoji vooraan
+  const menu = document.createElement('div'); menu.className = 'inst-menu';
+  menu.innerHTML = groepen.filter(g => g.blokken.length).map(g => `${g.naam ? `<div class="inst-groep">${esc(g.naam)}</div>` : ''}
+    <div class="inst-knoppen">${g.blokken.map(t => `<button class="inst-knop" data-blok="${esc(t)}">${t === g.naam ? 'Algemeen' : esc(kort(t))}</button>`).join('')}</div>`).join('');
+  grid.before(menu);
+  sh.classList.add('inst-met-menu');
+  menu.querySelectorAll('[data-blok]').forEach(b => b.onclick = () => instToon(b.dataset.blok));
+  $('#iTerug').onclick = () => instToon(null);
+  instToon(instLaatste && groepen.some(g => g.blokken.includes(instLaatste)) ? instLaatste : null, true);
+}
+/** titel = het blok om te tonen, null = het menu. */
+function instToon(titel, stil){
+  const sh = $('.sheet');
+  if (!sh || !sh.classList.contains('inst-met-menu')) return;
+  instLaatste = titel;
+  sh.classList.toggle('inst-thuis', !titel);
+  sh.querySelectorAll('.inst-blok').forEach(b => b.classList.toggle('inst-open', b.dataset.titel === titel));
+  $('#iTitel').textContent = titel && instSmal() ? titel.replace(/\s*\(.*\)\s*$/, '') : 'Instellingen';
+  if (!stil) sh.scrollTop = 0;
+}
+/** Voor de terugknop (Android): staat er op een klein scherm een blok open, dan terug naar het menu. */
+function instTerug(){
+  const sh = document.querySelector('.sheet.inst-met-menu:not(.inst-thuis)');
+  if (!sh || !instSmal()) return false;
+  instToon(null); return true;
+}
+// scherm draaien of venster smaller/breder maken: titel bijwerken (de CSS regelt de rest)
+if (window.matchMedia) { const mq = matchMedia('(max-width: 1299px)');
+  const f = () => { if ($('.sheet.inst-met-menu')) instToon(instLaatste, true); };
+  mq.addEventListener ? mq.addEventListener('change', f) : mq.addListener(f); }
 function openInstellingen(){
   const i = I(), tijden = leesTijden(i.herinnerTijden);
   const tent = D.tentamens.slice().sort((a,b)=>a.datum.localeCompare(b.datum));
@@ -3143,7 +3217,7 @@ function openInstellingen(){
   const verborgenN = lesRegels().length;
   const kop = t => `<div class="inst-groep">${t}</div>`;
   // Drie kolommen op de pc (School | Werk en agenda's | Jij en de app), op de telefoon onder elkaar.
-  sheet(`<div class="sheet-kop"><div class="grow"><h3>Instellingen</h3>
+  sheet(`<div class="sheet-kop"><div class="grow"><button class="inst-terug" id="iTerug">‹ Instellingen</button><h3 id="iTitel">Instellingen</h3>
       <div class="sub autostatus iStatus">Wijzigingen worden vanzelf opgeslagen.</div></div>
       <button class="x" id="iSluitBoven" aria-label="sluiten" title="sluiten (Esc)">×</button></div>
     <div class="inst-grid">
@@ -3293,6 +3367,7 @@ function openInstellingen(){
     <div class="sub autostatus iStatus" style="text-align:center;margin-top:8px"></div>
     <button class="btn ghost" id="iAnn">Sluiten</button>`);
   $('.sheet').classList.add('breed-sheet');
+  instMenu();
   $('#iVerborgen').onclick = async () => { await sheetHaak(); verborgenLessen(); };
   $('#iSoorten').onclick = async () => { await sheetHaak(); soortenBeheer(); };
   // extra agenda's: rijen toevoegen/verwijderen, telt mee of niet
@@ -3896,6 +3971,7 @@ function terugInApp(){
     if (knop) knop.click(); else venster.remove();
     return true;
   }
+  if (instTerug()) return true;                                   // instellingen op de telefoon: blok → menu
   if (document.querySelector('.sheet-bg')) { closeSheet(); return true; }   // los venster (instellingen, dienst…)
   if (viewStapel.length) {                                        // vorig scherm
     const vorige = viewStapel.pop();
