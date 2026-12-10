@@ -51,6 +51,7 @@
   input,select,textarea{width:100%;font:inherit;padding:11px 12px;border:1px solid var(--line);border-radius:10px;
     background:var(--field);color:var(--ink);appearance:none;-webkit-appearance:none}
   textarea{min-height:70px;resize:vertical}
+  input[type=checkbox]{appearance:auto;-webkit-appearance:checkbox;width:20px;height:20px;padding:0;flex:none;accent-color:var(--accent)}   /* zichtbaar vinkje (appearance:none hierboven haalde het weg) */
   textarea.groeit{min-height:0;resize:none;overflow:hidden;line-height:1.4}   /* hoogte zet groei() */
   .btn{border:0;border-radius:12px;padding:13px 16px;font:inherit;font-weight:600;background:var(--accent);color:var(--on-accent);width:100%;cursor:pointer}
   .btn.sec{background:var(--accent-soft);color:var(--accent)}
@@ -355,7 +356,7 @@
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
 // Verhoog bij elke wijziging (jjjj.mm.dd, eventueel met -2, -3 als er op één dag meer updates zijn).
-const APP_VERSIE = '2026.12.06-1';
+const APP_VERSIE = '2026.12.10-1';
 const SERVER_MIN = '2026.11.30-1';    // deze app verwacht minstens deze Code.gs-versie (rooster, lessen verbergen, extra agenda, gat tussen lessen, reistijd, taken na vaste tijd, basisweek, voorbereiding per les)
 
 // ================= data & helpers =================
@@ -2506,8 +2507,50 @@ function afgerondPerDag(ma){
 // - lessen uit je lesrooster (sinds server 2026.12.06-1). Standaard "gegaan"; tik erop als je niet ging (tabblad Lesstatus).
 // Wat je met + bij Invullen erbij zet heeft geen tijd en staat er dus niet in.
 const TL_TEKEN = { studie: '📚', gamen: '🎮', coderen: '💻', sport: '🏃', huishouden: '🧹', boodschappen: '🛒', anders: '📌', taak: '✅', les: '🏫' };
-const SESSIE_SOORT = { studie: 'Studie', gamen: 'Gamen', coderen: 'Coderen', sport: 'Sport', huishouden: 'Huishouden', boodschappen: 'Boodschappen', anders: 'Anders…' };
 const TELT_MEE = ['studie', 'gamen', 'coderen'];                 // de rest is alleen voor de tijdlijn
+// ---------- soorten bij Achteraf toevoegen: zelf te kiezen (sinds 2026.12.10-1) ----------
+// Lijst in instelling sessieSoorten (JSON, op de server, dus op telefoon én pc hetzelfde). Elke soort: { k, naam, emoji, uit }.
+//   k = studie, gamen, coderen, sport, huishouden of boodschappen: de vaste soorten. Hernoemen, ander teken, verbergen (uit).
+//   k = 'anders': een eigen soort. De sessie wordt opgeslagen als soort 'anders' met vak = naam, precies zoals "Anders…"
+//   vóór deze versie. Wat je al als "anders: koken" invoerde, hoort dus vanzelf bij je eigen soort "koken".
+// Studie, gamen en coderen tellen op bij je dag (TELT_MEE); daarom kun je de vaste soorten wel verbergen, niet weggooien.
+const STANDAARD_SOORTEN = [
+  { k: 'studie', naam: 'Studie', emoji: '📚' }, { k: 'gamen', naam: 'Gamen', emoji: '🎮' },
+  { k: 'coderen', naam: 'Coderen', emoji: '💻' }, { k: 'sport', naam: 'Sport', emoji: '🏃' },
+  { k: 'huishouden', naam: 'Huishouden', emoji: '🧹' }, { k: 'boodschappen', naam: 'Boodschappen', emoji: '🛒' }];
+const soortenKan = () => !!(D && versieMin(D.versie, '2026.12.10-1'));
+const zelfde = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+/** Eén teken (emoji) uit wat je typt; Intl.Segmenter houdt samengestelde emoji (vlaggen, 👩‍🍳) heel. */
+function eenTeken(t){
+  t = String(t || '').trim();
+  if (!t) return '📌';
+  try { if (window.Intl && Intl.Segmenter) { const g = new Intl.Segmenter().segment(t)[Symbol.iterator]().next().value; if (g) return g.segment; } } catch(e) {}
+  return Array.from(t).slice(0, 2).join('');
+}
+let soortCache = { tekst: null, lijst: [] };
+/** Jouw soorten op volgorde (ook verborgen). Nog niets ingesteld of oude Code.gs: de standaardlijst. */
+function sessieSoorten(){
+  const tekst = (soortenKan() && D.instellingen.sessieSoorten) || '';
+  if (tekst !== soortCache.tekst) {                      // alleen opnieuw lezen als de tekst veranderd is
+    let r = null; try { r = JSON.parse(tekst); } catch(e) {}
+    const lijst = [];
+    (Array.isArray(r) ? r : STANDAARD_SOORTEN).forEach(x => {
+      if (!x || !String(x.naam || '').trim()) return;
+      if (x.k !== 'anders' && !STANDAARD_SOORTEN.some(v => v.k === x.k)) return;
+      if (lijst.some(y => x.k === 'anders' ? y.k === 'anders' && zelfde(y.naam, x.naam) : y.k === x.k)) return;   // dubbel
+      lijst.push({ k: x.k, naam: String(x.naam).trim(), emoji: x.emoji || '📌', uit: !!x.uit });
+    });
+    // een vaste soort die ontbreekt (bijv. met de hand uit de sheet gehaald) komt terug, verborgen
+    STANDAARD_SOORTEN.forEach(v => { if (!lijst.some(y => y.k === v.k)) lijst.push(Object.assign({}, v, { uit: Array.isArray(r) })); });
+    soortCache = { tekst, lijst };
+  }
+  return soortCache.lijst;
+}
+/** De soort waar een sessie of tijdlijn-item bij hoort; undefined bij een eenmalige "Anders…" of een weggehaalde eigen soort. */
+function soortVan(x){
+  return sessieSoorten().find(s => s.k === 'anders' ? x.soort === 'anders' && zelfde(s.naam, x.naam ?? x.vak) : s.k === x.soort);
+}
+const soortTeken = x => { const s = soortVan(x); return s ? s.emoji : TL_TEKEN[x.soort] || ''; };
 const lesstatusOnline = () => !!(D && Array.isArray(D.lesstatus));
 const extraSoortenKan = () => !!(D && versieMin(D.versie, '2026.12.06-1'));
 const lesId = (s, l) => s + '|' + l.begin + '|' + l.titel;
@@ -2517,7 +2560,8 @@ function tlNaam(x){
   if (x.soort === 'studie') return x.naam || 'studie';
   if (x.soort === 'les') return x.naam;
   if (x.naam && (x.soort === 'anders' || x.blok)) return x.naam;
-  return x.soort;
+  const s = soortVan(x);
+  return s ? s.naam : x.soort;
 }
 /** Alles met een begin- en eindtijd op dag s, gesorteerd op begin. metLessen = false: zonder lessen. */
 function tijdlijnOp(s, metLessen = true){
@@ -2555,7 +2599,7 @@ function tijdlijnTekst(ma){
     const tl = tijdlijnOp(s).filter(x => x.soort !== 'les' || x.over); if (!tl.length) continue;
     regels.push(`- ${dagKort(s)}: ` + tl.map(x => x.soort === 'les'
         ? `${x.begin}–${x.eind} ${TL_TEKEN.les} les ${x.naam} OVERGESLAGEN`
-        : `${x.begin}–${x.eind} ${TL_TEKEN[x.soort] || ''} ${x.soort}${x.naam && x.naam !== x.soort ? ' ' + x.naam : ''}`
+        : `${x.begin}–${x.eind} ${soortTeken(x)} ${x.soort}${x.naam && x.naam !== x.soort ? ' ' + x.naam : ''}`
           + ` (${uMin(x.min / 60)}${x.blok ? ', blok' : ''}${TELT_MEE.includes(x.soort) ? '' : ', telt niet mee'})`).join(' · '));
     const g = gamenNaStudie(tl);
     if (g !== null) { gameDagen.push(s); if (!g) eerstGamen.push(s); }
@@ -2588,7 +2632,7 @@ function tijdlijnKaart(s){
       <div class="sub">${x.over ? '<b>niet gegaan</b>' : 'les'}</div></div>`;
     return `<div class="row line" ${klik}>
       <div class="sub" style="min-width:92px">${x.begin}–${x.eind}</div>
-      <div class="grow">${TL_TEKEN[x.soort] || ''} ${esc(tlNaam(x))}</div>
+      <div class="grow">${soortTeken(x)} ${esc(tlNaam(x))}</div>
       <div class="sub">${uMin(x.min / 60)}${x.blok ? ' · blok' : ''}</div></div>`;
   }).join('');
   const oordeel = g === null ? '' : g ? '<div class="note">✓ Eerst gestudeerd, daarna gegamed.</div>' : '<div class="note">Gamen kwam vóór studie.</div>';
@@ -2633,7 +2677,7 @@ function lesVenster(s, l){
 /** Een sessie bekijken en eventueel verwijderen (telde hij mee, dan gaat die tijd er ook af). */
 function sessieVenster(x){
   const telt = TELT_MEE.includes(x.soort);
-  sheet(`<h3>${TL_TEKEN[x.soort] || ''} ${esc(x.soort === 'studie' || x.soort === 'anders' ? x.vak : x.soort)}</h3>
+  sheet(`<h3>${soortTeken(x)} ${esc(x.soort === 'studie' || x.soort === 'anders' ? x.vak : tlNaam(x))}</h3>
     <div class="sub">${dagKort(x.datum)} · ${x.begin}–${x.eind} · ${uMin(x.minuten / 60)}${telt ? ' opgeslagen' : ' (telt niet mee)'}</div>
     <div style="height:12px"></div>
     ${sessieToevoegenKan() ? `<button class="btn danger" id="sDel">Verwijderen</button><div class="note">Verwijderen haalt de sessie uit de tijdlijn${telt ? ' én trekt de tijd weer af van die dag' : ''}.</div>` : ''}
@@ -2649,50 +2693,130 @@ function sessieVenster(x){
   };
 }
 /**
- * Achteraf toevoegen: soort, vak (studie) of naam (anders), datum, begin en eind.
+ * Achteraf toevoegen: soort uit jouw lijst (⚙︎ → Tijdlijn), vak (bij studie), datum, begin en eind.
  * Studie, gamen en coderen tellen op bij die dag, net als de timer; de andere soorten staan alleen in de tijdlijn.
+ * "Iets anders / nieuw…": eigen naam typen, eventueel meteen bewaren als nieuwe soort in je lijst.
  */
 function openSessie(datum){
-  const vakken = alleVakken(), eerst = eersteStudie();
-  const soorten = Object.keys(SESSIE_SOORT).filter(k => extraSoortenKan() || TELT_MEE.includes(k));
+  const vakken = alleVakken(), eerst = eersteStudie(), eigen = soortenKan();
+  const lijst = sessieSoorten().filter(s => !s.uit && (extraSoortenKan() || TELT_MEE.includes(s.k)));
+  const opties = lijst.map((s, i) => `<option value="${i}">${esc(s.emoji)} ${esc(s.naam)}</option>`).join('')
+    + (extraSoortenKan() ? `<option value="nieuw">✏️ ${eigen ? 'Iets anders / nieuw…' : 'Anders…'}</option>` : '');
   sheet(`<h3>Achteraf toevoegen</h3>
-    <label class="f">Wat</label><select id="sSoort">${soorten.map(k => `<option value="${k}">${TL_TEKEN[k]} ${SESSIE_SOORT[k]}</option>`).join('')}</select>
+    <label class="f">Wat</label><select id="sSoort">${opties}</select>
+    ${eigen ? '<button class="btn ghost small" id="sLijst" style="padding:4px 0">Lijst bewerken</button>' : ''}
     <div id="sVakRij"><label class="f">Vak</label><select id="sVak">
       ${vakken.map(v => `<option ${eerst && v === eerst.vak ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></div>
-    <div id="sNaamRij" style="display:none"><label class="f">Naam</label><input id="sNaam" maxlength="60" placeholder="bijv. koken"></div>
+    <div id="sNieuwRij" style="display:none"><label class="f">Wat deed je?</label><input id="sOmschr" maxlength="40" placeholder="bijv. koken">
+      ${eigen ? `<label class="row" style="margin-top:8px;cursor:pointer"><input type="checkbox" id="sOnthoud" style="width:20px;height:20px">
+        <span class="grow">Bewaren in mijn lijst</span></label>
+      <div id="sTekenRij" style="display:none"><label class="f">Teken (emoji)</label><input id="sTeken" maxlength="16" value="📌" style="width:90px;text-align:center"></div>` : ''}</div>
     <label class="f">Datum</label><input type="date" id="sDatum" value="${datum}">
     <div class="row"><div class="grow"><label class="f">Begin</label><input type="time" id="sBegin"></div>
       <div class="grow"><label class="f">Eind</label><input type="time" id="sEind"></div></div>
     <div class="note" id="sInfo"></div>
     <button class="btn" id="sOk">Opslaan</button><button class="btn ghost" id="sAnn">Annuleren</button>`);
-  const soort = () => $('#sSoort').value;
+  const keuze = () => { const v = $('#sSoort').value; return v === 'nieuw' ? null : lijst[+v]; };   // null = zelf typen
+  const soort = () => { const k = keuze(); return k ? k.k : 'anders'; };
   const info = () => {
     $('#sVakRij').style.display = soort() === 'studie' ? '' : 'none';
-    $('#sNaamRij').style.display = soort() === 'anders' ? '' : 'none';
+    $('#sNieuwRij').style.display = keuze() ? 'none' : '';
+    if ($('#sTekenRij')) $('#sTekenRij').style.display = $('#sOnthoud').checked ? '' : 'none';
     const x = { begin: $('#sBegin').value, eind: $('#sEind').value };
     $('#sInfo').textContent = !/^\d{2}:\d{2}$/.test(x.begin) || !/^\d{2}:\d{2}$/.test(x.eind) ? 'Vul begin- en eindtijd in.'
       : 'Duur: ' + uMin(blokUren(x)) + (mins(x.eind) <= mins(x.begin) ? ' (tot na middernacht)' : '') + '. '
         + (TELT_MEE.includes(soort()) ? 'Wordt opgeteld bij die dag.' : 'Telt nergens bij op, alleen in de tijdlijn.');
   };
   $('#sSoort').onchange = info;
+  if ($('#sOnthoud')) $('#sOnthoud').onchange = info;
   ['#sBegin', '#sEind'].forEach(s => $(s).addEventListener('input', info));
   info();
   $('#sAnn').onclick = closeSheet;
+  if ($('#sLijst')) $('#sLijst').onclick = () => soortenBeheer(() => openSessie(datum));
   $('#sOk').onclick = async () => {
-    const sr = soort();
+    const k = keuze(), sr = soort();
+    let naam = k ? (sr === 'anders' ? k.naam : '') : $('#sOmschr').value.trim().replace(/\s+/g, ' ');
+    // getypte naam die al in je lijst staat: die soort gebruiken (zelfde schrijfwijze, dan klopt het teken in de tijdlijn)
+    const bestaand = !k && sessieSoorten().find(s => s.k === 'anders' && zelfde(s.naam, naam));
+    if (bestaand) naam = bestaand.naam;
     const x = { datum: $('#sDatum').value, begin: $('#sBegin').value, eind: $('#sEind').value, soort: sr,
-                vak: sr === 'studie' ? $('#sVak').value : sr === 'anders' ? $('#sNaam').value.trim() : '' };
+                vak: sr === 'studie' ? $('#sVak').value : naam };
     if (!x.datum || !/^\d{2}:\d{2}$/.test(x.begin) || !/^\d{2}:\d{2}$/.test(x.eind)) return toast('Vul datum, begin- en eindtijd in');
     if (x.begin === x.eind) return toast('Begin en eind zijn hetzelfde');
     if (sr === 'studie' && !x.vak) return toast('Kies een vak');
-    if (sr === 'anders' && !x.vak) return toast('Geef het een naam');
-    const k = $('#sOk'); k.disabled = true; k.textContent = 'Opslaan…';
+    if (sr === 'anders' && !x.vak) return toast('Typ wat je deed');
+    // nieuwe soort voor je lijst (of een verborgen eigen soort weer tonen)
+    let nieuweLijst = null;
+    if (!k && $('#sOnthoud') && $('#sOnthoud').checked) {
+      if (!bestaand) nieuweLijst = sessieSoorten().concat([{ k: 'anders', naam, emoji: eenTeken($('#sTeken').value) }]);
+      else if (bestaand.uit) nieuweLijst = sessieSoorten().map(s => s === bestaand ? Object.assign({}, s, { uit: false }) : s);
+    }
+    const knop = $('#sOk'); knop.disabled = true; knop.textContent = 'Opslaan…';
     try {
       if (viesDag()) await nuOpslaan();      // eerst je niet-opgeslagen invoer, anders overschrijft die straks deze tijd
-      D = await api('voegSessieToe', x); closeSheet(); if (!viesDag()) laadInv(); render();
-      toast('Toegevoegd ✓ ' + uMin(blokUren(x)));
-    } catch(e) { k.disabled = false; k.textContent = 'Opslaan'; }
+      D = await api('voegSessieToe', x);
+    } catch(e) { knop.disabled = false; knop.textContent = 'Opslaan'; return; }
+    closeSheet(); if (!viesDag()) laadInv(); render();
+    toast('Toegevoegd ✓ ' + uMin(blokUren(x)));
+    if (nieuweLijst) api('bewaarSessieSoorten', soortenTekst(nieuweLijst), [])   // de sessie staat er al; dit mag apart mislukken
+      .then(d => { D = d; achtergrondRender(); }).catch(() => {});
   };
+}
+/** Lijst → tekst voor de instelling (zonder hulpvelden). */
+const soortenTekst = lijst => JSON.stringify(lijst.map(s => Object.assign({ k: s.k, naam: s.naam, emoji: s.emoji }, s.uit ? { uit: true } : {})));
+/**
+ * Je soorten bewerken: naam, teken, volgorde, verbergen (vaste soorten) of weghalen (eigen soorten).
+ * Hernoem je een eigen soort, dan krijgen je eerdere sessies met die naam op de server de nieuwe naam.
+ * terug = wat er na Opslaan/Annuleren gebeurt (bijv. Achteraf toevoegen weer openen); anders gaat het venster dicht.
+ */
+function soortenBeheer(terug){
+  if (!soortenKan()) return toast('Werk eerst je Code.gs bij (⚙︎ → Versie)');
+  const klaar = () => terug ? terug() : closeSheet();
+  // oud = naam zoals hij nu op de server staat (alleen bij eigen soorten; nodig om te hernoemen)
+  let rijen = sessieSoorten().map(s => Object.assign({ oud: s.k === 'anders' ? s.naam : '' }, s));
+  const lees = () => document.querySelectorAll('[data-nm]').forEach(el => {
+    const r = rijen[+el.dataset.nm]; r.naam = el.value; r.emoji = $(`[data-em="${el.dataset.nm}"]`).value; });
+  const knop = (attr, i, tekst, uit, label) => `<button class="btn ghost small" ${attr}="${i}" ${uit ? 'disabled' : ''} aria-label="${label}" title="${label}" style="padding:7px 8px">${tekst}</button>`;
+  const teken = () => {
+    sheet(`<h3>Soorten bij Achteraf toevoegen</h3>
+      <div class="note" style="margin-top:0">Teken, naam en volgorde zoals ze in de keuzelijst staan.</div>
+      ${rijen.map((s, i) => `<div class="row line" style="gap:6px${s.uit ? ';opacity:.5' : ''}">
+        <input data-em="${i}" value="${esc(s.emoji)}" maxlength="16" style="width:50px;padding:9px 4px;text-align:center" aria-label="teken">
+        <input data-nm="${i}" value="${esc(s.naam)}" maxlength="40" style="flex:1;min-width:0" aria-label="naam" placeholder="naam">
+        ${knop('data-op', i, '▲', i === 0, 'omhoog')}${knop('data-neer', i, '▼', i === rijen.length - 1, 'omlaag')}
+        ${s.k === 'anders' ? knop('data-weg', i, '×', false, 'weghalen') : knop('data-uit', i, s.uit ? 'toon' : 'verberg', false, s.uit ? 'weer tonen' : 'verbergen')}
+      </div>`).join('')}
+      <button class="btn ghost small" id="soAdd" style="padding:6px 0">+ Soort toevoegen</button>
+      <div class="note">${TELT_MEE.map(k => esc(rijen.find(s => s.k === k).naam)).join(', ')} tellen op bij je dag; de rest staat alleen in je tijdlijn.
+        Vaste soorten kun je verbergen, eigen soorten weghalen: wat je er eerder mee invoerde blijft in je tijdlijn staan.
+        Hernoem je een eigen soort, dan gaan je eerdere sessies mee naar de nieuwe naam.</div>
+      <button class="btn" id="soOk">Opslaan</button><button class="btn ghost" id="soAnn">Annuleren</button>`);
+    const opnieuw = f => b => b.onclick = () => { lees(); f(+b.dataset[Object.keys(b.dataset)[0]]); teken(); };
+    document.querySelectorAll('[data-op]').forEach(opnieuw(i => rijen.splice(i - 1, 0, rijen.splice(i, 1)[0])));
+    document.querySelectorAll('[data-neer]').forEach(opnieuw(i => rijen.splice(i + 1, 0, rijen.splice(i, 1)[0])));
+    document.querySelectorAll('[data-weg]').forEach(opnieuw(i => rijen.splice(i, 1)));
+    document.querySelectorAll('[data-uit]').forEach(opnieuw(i => rijen[i].uit = !rijen[i].uit));
+    $('#soAdd').onclick = () => { lees(); rijen.push({ k: 'anders', naam: '', emoji: '📌', oud: '' }); teken();
+      const nm = document.querySelectorAll('[data-nm]'); nm[nm.length - 1].focus(); };
+    $('#soAnn').onclick = klaar;
+    $('#soOk').onclick = async () => {
+      lees();
+      const schoon = [];
+      for (const r of rijen) {
+        let naam = String(r.naam || '').trim().replace(/\s+/g, ' ');
+        if (!naam && r.k === 'anders') continue;                         // lege nieuwe rij: overslaan
+        if (!naam) naam = STANDAARD_SOORTEN.find(v => v.k === r.k).naam;  // vaste soort leeggemaakt: standaardnaam
+        if (schoon.some(y => zelfde(y.naam, naam))) return toast(`Twee soorten heten "${naam}"`);
+        schoon.push({ k: r.k, naam, emoji: eenTeken(r.emoji), uit: r.uit, oud: r.oud });
+      }
+      if (!schoon.some(s => !s.uit)) return toast('Laat minstens één soort zichtbaar');
+      const hernoem = schoon.filter(s => s.k === 'anders' && s.oud && s.oud !== s.naam).map(s => ({ van: s.oud, naar: s.naam }));
+      const b = $('#soOk'); b.disabled = true; b.textContent = 'Opslaan…';
+      try { D = await api('bewaarSessieSoorten', soortenTekst(schoon), hernoem); render(); toast('Opgeslagen ✓'); klaar(); }
+      catch(e) { b.disabled = false; b.textContent = 'Opslaan'; }
+    };
+  };
+  teken();
 }
 /**
  * Per dag wat vastligt en hoeveel tijd er over is, voor het planningsproject (Claude), zodat dat zonder screenshot
@@ -2966,6 +3090,10 @@ function openInstellingen(){
       <label class="f" style="margin-top:0">Naam van je lesrooster-agenda</label><input id="iAgenda" value="${esc(i.lesAgenda)}">
       <div class="note">${LESSEN && LESSEN.fout ? esc(LESSEN.fout) : LESSEN ? '✓ Gevonden.' : ''} Lessen met dezelfde naam die tegelijk zijn, worden samengevoegd tot de langste.</div>
       <button class="btn ghost small" id="iVerborgen" style="padding:4px 0">${verborgenN ? verborgenN + (verborgenN === 1 ? ' regel' : ' regels') + ' voor verborgen lessen · bekijken' : 'Verborgen lessen · bekijken'}</button></div>
+    <h2>Tijdlijn</h2>
+    <div class="card">
+      <div class="note" style="margin-top:0">${sessieSoorten().filter(s => !s.uit).map(s => esc(s.emoji + ' ' + s.naam)).join(' · ')}</div>
+      <button class="btn ghost small" id="iSoorten" style="padding:4px 0">Soorten bij Achteraf toevoegen · bewerken</button></div>
     <h2>Toetsweekmodus</h2>
     ${veldenKaart(i, 'toetsweek')}
     <h2>Tentamens</h2>
@@ -3091,6 +3219,7 @@ function openInstellingen(){
     <button class="btn ghost" id="iAnn">Sluiten</button>`);
   $('.sheet').classList.add('breed-sheet');
   $('#iVerborgen').onclick = async () => { await sheetHaak(); verborgenLessen(); };
+  $('#iSoorten').onclick = async () => { await sheetHaak(); soortenBeheer(); };
   // extra agenda's: rijen toevoegen/verwijderen, telt mee of niet
   const exEvents = () => {
     document.querySelectorAll('.exDel').forEach(b => b.onclick = () => { b.closest('.exrow').remove(); planI(); });
