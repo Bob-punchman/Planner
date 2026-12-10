@@ -356,7 +356,7 @@
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
 // Verhoog bij elke wijziging (jjjj.mm.dd, eventueel met -2, -3 als er op één dag meer updates zijn).
-const APP_VERSIE = '2026.12.10-1';
+const APP_VERSIE = '2026.12.10-2';
 const SERVER_MIN = '2026.11.30-1';    // deze app verwacht minstens deze Code.gs-versie (rooster, lessen verbergen, extra agenda, gat tussen lessen, reistijd, taken na vaste tijd, basisweek, voorbereiding per les)
 
 // ================= data & helpers =================
@@ -2509,7 +2509,8 @@ function afgerondPerDag(ma){
 const TL_TEKEN = { studie: '📚', gamen: '🎮', coderen: '💻', sport: '🏃', huishouden: '🧹', boodschappen: '🛒', anders: '📌', taak: '✅', les: '🏫' };
 const TELT_MEE = ['studie', 'gamen', 'coderen'];                 // de rest is alleen voor de tijdlijn
 // ---------- soorten bij Achteraf toevoegen: zelf te kiezen (sinds 2026.12.10-1) ----------
-// Lijst in instelling sessieSoorten (JSON, op de server, dus op telefoon én pc hetzelfde). Elke soort: { k, naam, emoji, uit }.
+// Lijst in instelling sessieSoorten (JSON, op de server, dus op telefoon én pc hetzelfde). Elke soort: { k, naam, emoji, uit, sub }.
+//   sub = subcategorieën (sinds 2026.12.10-2), bijv. huishouden → ['Afwas', 'Kleding wassen']. Komt in de sessie in kolom sub.
 //   k = studie, gamen, coderen, sport, huishouden of boodschappen: de vaste soorten. Hernoemen, ander teken, verbergen (uit).
 //   k = 'anders': een eigen soort. De sessie wordt opgeslagen als soort 'anders' met vak = naam, precies zoals "Anders…"
 //   vóór deze versie. Wat je al als "anders: koken" invoerde, hoort dus vanzelf bij je eigen soort "koken".
@@ -2519,6 +2520,7 @@ const STANDAARD_SOORTEN = [
   { k: 'coderen', naam: 'Coderen', emoji: '💻' }, { k: 'sport', naam: 'Sport', emoji: '🏃' },
   { k: 'huishouden', naam: 'Huishouden', emoji: '🧹' }, { k: 'boodschappen', naam: 'Boodschappen', emoji: '🛒' }];
 const soortenKan = () => !!(D && versieMin(D.versie, '2026.12.10-1'));
+const subKan = () => !!(D && versieMin(D.versie, '2026.12.10-2'));
 const zelfde = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
 /** Eén teken (emoji) uit wat je typt; Intl.Segmenter houdt samengestelde emoji (vlaggen, 👩‍🍳) heel. */
 function eenTeken(t){
@@ -2538,10 +2540,12 @@ function sessieSoorten(){
       if (!x || !String(x.naam || '').trim()) return;
       if (x.k !== 'anders' && !STANDAARD_SOORTEN.some(v => v.k === x.k)) return;
       if (lijst.some(y => x.k === 'anders' ? y.k === 'anders' && zelfde(y.naam, x.naam) : y.k === x.k)) return;   // dubbel
-      lijst.push({ k: x.k, naam: String(x.naam).trim(), emoji: x.emoji || '📌', uit: !!x.uit });
+      const sub = [];                                     // subcategorieën: tekst, zonder lege en dubbele
+      (Array.isArray(x.sub) ? x.sub : []).forEach(t => { t = String(t || '').trim(); if (t && !sub.some(y => zelfde(y, t))) sub.push(t); });
+      lijst.push({ k: x.k, naam: String(x.naam).trim(), emoji: x.emoji || '📌', uit: !!x.uit, sub });
     });
     // een vaste soort die ontbreekt (bijv. met de hand uit de sheet gehaald) komt terug, verborgen
-    STANDAARD_SOORTEN.forEach(v => { if (!lijst.some(y => y.k === v.k)) lijst.push(Object.assign({}, v, { uit: Array.isArray(r) })); });
+    STANDAARD_SOORTEN.forEach(v => { if (!lijst.some(y => y.k === v.k)) lijst.push(Object.assign({ sub: [] }, v, { uit: Array.isArray(r) })); });
     soortCache = { tekst, lijst };
   }
   return soortCache.lijst;
@@ -2557,6 +2561,10 @@ const lesId = (s, l) => s + '|' + l.begin + '|' + l.titel;
 const lesOvergeslagen = (s, l) => (D.lesstatus || []).some(x => x.id === lesId(s, l));
 /** Naam zoals hij in de tijdlijn staat. */
 function tlNaam(x){
+  const n = tlNaamZonderSub(x);
+  return x.sub ? n + ' · ' + x.sub : n;
+}
+function tlNaamZonderSub(x){
   if (x.soort === 'studie') return x.naam || 'studie';
   if (x.soort === 'les') return x.naam;
   if (x.naam && (x.soort === 'anders' || x.blok)) return x.naam;
@@ -2566,7 +2574,7 @@ function tlNaam(x){
 /** Alles met een begin- en eindtijd op dag s, gesorteerd op begin. metLessen = false: zonder lessen. */
 function tijdlijnOp(s, metLessen = true){
   const uit = (D.sessies || []).filter(x => x.datum === s)
-    .map(x => ({ id: x.id, begin: x.begin, eind: x.eind, soort: x.soort, naam: x.vak, min: x.minuten, blok: false }));
+    .map(x => ({ id: x.id, begin: x.begin, eind: x.eind, soort: x.soort, naam: x.vak, sub: x.sub || '', min: x.minuten, blok: false }));
   (D.blokken || []).filter(b => b.datum === s && b.klaar && (b.gelogd > 0 || !['studie', 'coderen'].includes(b.soort)))
     .forEach(b => uit.push({ begin: b.begin, eind: b.eind, soort: b.soort, naam: b.vak || b.wat,
                             min: Math.round(blokUren(b) * 60), blok: true }));
@@ -2599,7 +2607,7 @@ function tijdlijnTekst(ma){
     const tl = tijdlijnOp(s).filter(x => x.soort !== 'les' || x.over); if (!tl.length) continue;
     regels.push(`- ${dagKort(s)}: ` + tl.map(x => x.soort === 'les'
         ? `${x.begin}–${x.eind} ${TL_TEKEN.les} les ${x.naam} OVERGESLAGEN`
-        : `${x.begin}–${x.eind} ${soortTeken(x)} ${x.soort}${x.naam && x.naam !== x.soort ? ' ' + x.naam : ''}`
+        : `${x.begin}–${x.eind} ${soortTeken(x)} ${x.soort}${x.naam && x.naam !== x.soort ? ' ' + x.naam : ''}${x.sub ? ' · ' + x.sub : ''}`
           + ` (${uMin(x.min / 60)}${x.blok ? ', blok' : ''}${TELT_MEE.includes(x.soort) ? '' : ', telt niet mee'})`).join(' · '));
     const g = gamenNaStudie(tl);
     if (g !== null) { gameDagen.push(s); if (!g) eerstGamen.push(s); }
@@ -2677,7 +2685,7 @@ function lesVenster(s, l){
 /** Een sessie bekijken en eventueel verwijderen (telde hij mee, dan gaat die tijd er ook af). */
 function sessieVenster(x){
   const telt = TELT_MEE.includes(x.soort);
-  sheet(`<h3>${soortTeken(x)} ${esc(x.soort === 'studie' || x.soort === 'anders' ? x.vak : tlNaam(x))}</h3>
+  sheet(`<h3>${soortTeken(x)} ${esc((x.soort === 'studie' || x.soort === 'anders' ? x.vak : tlNaamZonderSub(x)) + (x.sub ? ' · ' + x.sub : ''))}</h3>
     <div class="sub">${dagKort(x.datum)} · ${x.begin}–${x.eind} · ${uMin(x.minuten / 60)}${telt ? ' opgeslagen' : ' (telt niet mee)'}</div>
     <div style="height:12px"></div>
     ${sessieToevoegenKan() ? `<button class="btn danger" id="sDel">Verwijderen</button><div class="note">Verwijderen haalt de sessie uit de tijdlijn${telt ? ' én trekt de tijd weer af van die dag' : ''}.</div>` : ''}
@@ -2693,24 +2701,29 @@ function sessieVenster(x){
   };
 }
 /**
- * Achteraf toevoegen: soort uit jouw lijst (⚙︎ → Tijdlijn), vak (bij studie), datum, begin en eind.
+ * Achteraf toevoegen: soort uit jouw lijst (⚙︎ → Tijdlijn), vak (bij studie), subcategorie, datum, begin en eind.
  * Studie, gamen en coderen tellen op bij die dag, net als de timer; de andere soorten staan alleen in de tijdlijn.
  * "Iets anders / nieuw…": eigen naam typen, eventueel meteen bewaren als nieuwe soort in je lijst.
+ * Subcategorie (sinds 2026.12.10-2): kiezen uit de lijst van die soort, of zelf typen en eventueel bewaren.
  */
 function openSessie(datum){
   const vakken = alleVakken(), eerst = eersteStudie(), eigen = soortenKan();
   const lijst = sessieSoorten().filter(s => !s.uit && (extraSoortenKan() || TELT_MEE.includes(s.k)));
   const opties = lijst.map((s, i) => `<option value="${i}">${esc(s.emoji)} ${esc(s.naam)}</option>`).join('')
     + (extraSoortenKan() ? `<option value="nieuw">✏️ ${eigen ? 'Iets anders / nieuw…' : 'Anders…'}</option>` : '');
+  const bewaarVinkje = (id, tekst) => `<label class="row" style="margin-top:8px;cursor:pointer"><input type="checkbox" id="${id}">
+        <span class="grow" id="${id}Tekst">${tekst}</span></label>`;
   sheet(`<h3>Achteraf toevoegen</h3>
     <label class="f">Wat</label><select id="sSoort">${opties}</select>
     ${eigen ? '<button class="btn ghost small" id="sLijst" style="padding:4px 0">Lijst bewerken</button>' : ''}
     <div id="sVakRij"><label class="f">Vak</label><select id="sVak">
       ${vakken.map(v => `<option ${eerst && v === eerst.vak ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></div>
     <div id="sNieuwRij" style="display:none"><label class="f">Wat deed je?</label><input id="sOmschr" maxlength="40" placeholder="bijv. koken">
-      ${eigen ? `<label class="row" style="margin-top:8px;cursor:pointer"><input type="checkbox" id="sOnthoud" style="width:20px;height:20px">
-        <span class="grow">Bewaren in mijn lijst</span></label>
+      ${eigen ? bewaarVinkje('sOnthoud', 'Bewaren in mijn lijst') + `
       <div id="sTekenRij" style="display:none"><label class="f">Teken (emoji)</label><input id="sTeken" maxlength="16" value="📌" style="width:90px;text-align:center"></div>` : ''}</div>
+    ${subKan() ? `<div id="sSubRij"><label class="f">Precies <span class="sub">(mag leeg)</span></label><select id="sSub"></select>
+      <div id="sSubNieuwRij" style="display:none"><input id="sSubNaam" maxlength="40" placeholder="bijv. afwas" style="margin-top:8px">
+        ${bewaarVinkje('sSubOnthoud', '')}</div></div>` : ''}
     <label class="f">Datum</label><input type="date" id="sDatum" value="${datum}">
     <div class="row"><div class="grow"><label class="f">Begin</label><input type="time" id="sBegin"></div>
       <div class="grow"><label class="f">Eind</label><input type="time" id="sEind"></div></div>
@@ -2718,10 +2731,25 @@ function openSessie(datum){
     <button class="btn" id="sOk">Opslaan</button><button class="btn ghost" id="sAnn">Annuleren</button>`);
   const keuze = () => { const v = $('#sSoort').value; return v === 'nieuw' ? null : lijst[+v]; };   // null = zelf typen
   const soort = () => { const k = keuze(); return k ? k.k : 'anders'; };
+  // keuzelijst Precies opnieuw vullen bij een andere soort (alleen dan: anders raak je je keuze kwijt bij elke toets)
+  let subVoor = undefined;
+  const vulSub = () => {
+    const k = keuze();
+    if (!$('#sSub') || k === subVoor) return;
+    subVoor = k;
+    $('#sSubRij').style.display = k ? '' : 'none';      // bij een nieuwe eigen soort nog geen sub
+    if (!k) return;
+    $('#sSub').innerHTML = '<option value="">— geen —</option>'
+      + k.sub.map((t, i) => `<option value="${i}">${esc(t)}</option>`).join('')
+      + '<option value="nieuw">✏️ Iets anders…</option>';
+    $('#sSubOnthoudTekst').textContent = 'Bewaren onder ' + k.naam;
+  };
   const info = () => {
+    vulSub();
     $('#sVakRij').style.display = soort() === 'studie' ? '' : 'none';
     $('#sNieuwRij').style.display = keuze() ? 'none' : '';
     if ($('#sTekenRij')) $('#sTekenRij').style.display = $('#sOnthoud').checked ? '' : 'none';
+    if ($('#sSubNieuwRij')) $('#sSubNieuwRij').style.display = $('#sSub').value === 'nieuw' ? '' : 'none';
     const x = { begin: $('#sBegin').value, eind: $('#sEind').value };
     $('#sInfo').textContent = !/^\d{2}:\d{2}$/.test(x.begin) || !/^\d{2}:\d{2}$/.test(x.eind) ? 'Vul begin- en eindtijd in.'
       : 'Duur: ' + uMin(blokUren(x)) + (mins(x.eind) <= mins(x.begin) ? ' (tot na middernacht)' : '') + '. '
@@ -2729,6 +2757,7 @@ function openSessie(datum){
   };
   $('#sSoort').onchange = info;
   if ($('#sOnthoud')) $('#sOnthoud').onchange = info;
+  if ($('#sSub')) $('#sSub').onchange = () => { info(); if ($('#sSub').value === 'nieuw') $('#sSubNaam').focus(); };
   ['#sBegin', '#sEind'].forEach(s => $(s).addEventListener('input', info));
   info();
   $('#sAnn').onclick = closeSheet;
@@ -2739,18 +2768,26 @@ function openSessie(datum){
     // getypte naam die al in je lijst staat: die soort gebruiken (zelfde schrijfwijze, dan klopt het teken in de tijdlijn)
     const bestaand = !k && sessieSoorten().find(s => s.k === 'anders' && zelfde(s.naam, naam));
     if (bestaand) naam = bestaand.naam;
+    // subcategorie: gekozen, zelf getypt (bestaat hij al, dan die schrijfwijze) of leeg
+    const sv = k && $('#sSub') ? $('#sSub').value : '';
+    let sub = sv === 'nieuw' ? $('#sSubNaam').value.trim().replace(/\s+/g, ' ') : sv !== '' ? k.sub[+sv] : '';
+    const subBestaand = sv === 'nieuw' && k.sub.find(t => zelfde(t, sub));
+    if (subBestaand) sub = subBestaand;
     const x = { datum: $('#sDatum').value, begin: $('#sBegin').value, eind: $('#sEind').value, soort: sr,
-                vak: sr === 'studie' ? $('#sVak').value : naam };
+                vak: sr === 'studie' ? $('#sVak').value : naam, sub };
     if (!x.datum || !/^\d{2}:\d{2}$/.test(x.begin) || !/^\d{2}:\d{2}$/.test(x.eind)) return toast('Vul datum, begin- en eindtijd in');
     if (x.begin === x.eind) return toast('Begin en eind zijn hetzelfde');
     if (sr === 'studie' && !x.vak) return toast('Kies een vak');
     if (sr === 'anders' && !x.vak) return toast('Typ wat je deed');
-    // nieuwe soort voor je lijst (of een verborgen eigen soort weer tonen)
+    if (sv === 'nieuw' && !sub) return toast('Typ de subcategorie, of kies "— geen —"');
+    // iets nieuws voor je lijst: een soort, een verborgen eigen soort weer tonen, of een subcategorie
     let nieuweLijst = null;
     if (!k && $('#sOnthoud') && $('#sOnthoud').checked) {
-      if (!bestaand) nieuweLijst = sessieSoorten().concat([{ k: 'anders', naam, emoji: eenTeken($('#sTeken').value) }]);
+      if (!bestaand) nieuweLijst = sessieSoorten().concat([{ k: 'anders', naam, emoji: eenTeken($('#sTeken').value), sub: [] }]);
       else if (bestaand.uit) nieuweLijst = sessieSoorten().map(s => s === bestaand ? Object.assign({}, s, { uit: false }) : s);
     }
+    if (sv === 'nieuw' && !subBestaand && $('#sSubOnthoud').checked)
+      nieuweLijst = sessieSoorten().map(s => s === k ? Object.assign({}, s, { sub: s.sub.concat([sub]) }) : s);
     const knop = $('#sOk'); knop.disabled = true; knop.textContent = 'Opslaan…';
     try {
       if (viesDag()) await nuOpslaan();      // eerst je niet-opgeslagen invoer, anders overschrijft die straks deze tijd
@@ -2758,61 +2795,99 @@ function openSessie(datum){
     } catch(e) { knop.disabled = false; knop.textContent = 'Opslaan'; return; }
     closeSheet(); if (!viesDag()) laadInv(); render();
     toast('Toegevoegd ✓ ' + uMin(blokUren(x)));
-    if (nieuweLijst) api('bewaarSessieSoorten', soortenTekst(nieuweLijst), [])   // de sessie staat er al; dit mag apart mislukken
+    if (nieuweLijst) api('bewaarSessieSoorten', soortenTekst(nieuweLijst), [], [])   // de sessie staat er al; dit mag apart mislukken
       .then(d => { D = d; achtergrondRender(); }).catch(() => {});
   };
 }
-/** Lijst → tekst voor de instelling (zonder hulpvelden). */
-const soortenTekst = lijst => JSON.stringify(lijst.map(s => Object.assign({ k: s.k, naam: s.naam, emoji: s.emoji }, s.uit ? { uit: true } : {})));
+/** Lijst → tekst voor de instelling (zonder hulpvelden zoals oud). Subcategorieën als lijst met namen. */
+const soortenTekst = lijst => JSON.stringify(lijst.map(s => Object.assign({ k: s.k, naam: s.naam, emoji: s.emoji },
+  s.uit ? { uit: true } : {}, s.sub && s.sub.length ? { sub: s.sub.map(t => typeof t === 'string' ? t : t.naam) } : {})));
 /**
- * Je soorten bewerken: naam, teken, volgorde, verbergen (vaste soorten) of weghalen (eigen soorten).
- * Hernoem je een eigen soort, dan krijgen je eerdere sessies met die naam op de server de nieuwe naam.
+ * Je soorten bewerken: naam, teken, volgorde, verbergen (vaste soorten) of weghalen (eigen soorten), en per soort
+ * de subcategorieën (eigen scherm, zelfde Opslaan). Hernoem je een eigen soort of een subcategorie, dan gaan je
+ * eerdere sessies op de server mee naar de nieuwe naam.
  * terug = wat er na Opslaan/Annuleren gebeurt (bijv. Achteraf toevoegen weer openen); anders gaat het venster dicht.
  */
 function soortenBeheer(terug){
   if (!soortenKan()) return toast('Werk eerst je Code.gs bij (⚙︎ → Versie)');
   const klaar = () => terug ? terug() : closeSheet();
-  // oud = naam zoals hij nu op de server staat (alleen bij eigen soorten; nodig om te hernoemen)
-  let rijen = sessieSoorten().map(s => Object.assign({ oud: s.k === 'anders' ? s.naam : '' }, s));
-  const lees = () => document.querySelectorAll('[data-nm]').forEach(el => {
-    const r = rijen[+el.dataset.nm]; r.naam = el.value; r.emoji = $(`[data-em="${el.dataset.nm}"]`).value; });
+  // oud = naam zoals hij nu op de server staat (nodig om te hernoemen); ook per subcategorie
+  let rijen = sessieSoorten().map(s => Object.assign({}, s, { oud: s.k === 'anders' ? s.naam : '',
+    sub: s.sub.map(t => ({ naam: t, oud: t })) }));
+  let bij = null;                                        // null = de lijst met soorten, getal = subcategorieën van rijen[bij]
+  const lees = () => {
+    document.querySelectorAll('[data-nm]').forEach(el => {
+      const r = rijen[+el.dataset.nm]; r.naam = el.value; r.emoji = $(`[data-em="${el.dataset.nm}"]`).value; });
+    document.querySelectorAll('[data-snm]').forEach(el => { rijen[bij].sub[+el.dataset.snm].naam = el.value; });
+  };
   const knop = (attr, i, tekst, uit, label) => `<button class="btn ghost small" ${attr}="${i}" ${uit ? 'disabled' : ''} aria-label="${label}" title="${label}" style="padding:7px 8px">${tekst}</button>`;
-  const teken = () => {
-    sheet(`<h3>Soorten bij Achteraf toevoegen</h3>
+  const schuif = (l, i, d) => l.splice(i + d, 0, l.splice(i, 1)[0]);
+  const lijstHtml = () => `<h3>Soorten bij Achteraf toevoegen</h3>
       <div class="note" style="margin-top:0">Teken, naam en volgorde zoals ze in de keuzelijst staan.</div>
-      ${rijen.map((s, i) => `<div class="row line" style="gap:6px${s.uit ? ';opacity:.5' : ''}">
+      ${rijen.map((s, i) => `<div class="line" style="padding:6px 0${s.uit ? ';opacity:.5' : ''}"><div class="row" style="gap:6px">
         <input data-em="${i}" value="${esc(s.emoji)}" maxlength="16" style="width:50px;padding:9px 4px;text-align:center" aria-label="teken">
         <input data-nm="${i}" value="${esc(s.naam)}" maxlength="40" style="flex:1;min-width:0" aria-label="naam" placeholder="naam">
         ${knop('data-op', i, '▲', i === 0, 'omhoog')}${knop('data-neer', i, '▼', i === rijen.length - 1, 'omlaag')}
         ${s.k === 'anders' ? knop('data-weg', i, '×', false, 'weghalen') : knop('data-uit', i, s.uit ? 'toon' : 'verberg', false, s.uit ? 'weer tonen' : 'verbergen')}
+        </div>
+        ${subKan() ? `<button class="btn ghost small" data-subs="${i}" style="padding:4px 0 0 56px;text-align:left">${s.sub.length
+          ? '↳ ' + esc(s.sub.map(t => t.naam).filter(Boolean).join(', ')) + ' · bewerken' : '+ subcategorieën'}</button>` : ''}
       </div>`).join('')}
       <button class="btn ghost small" id="soAdd" style="padding:6px 0">+ Soort toevoegen</button>
       <div class="note">${TELT_MEE.map(k => esc(rijen.find(s => s.k === k).naam)).join(', ')} tellen op bij je dag; de rest staat alleen in je tijdlijn.
         Vaste soorten kun je verbergen, eigen soorten weghalen: wat je er eerder mee invoerde blijft in je tijdlijn staan.
-        Hernoem je een eigen soort, dan gaan je eerdere sessies mee naar de nieuwe naam.</div>
-      <button class="btn" id="soOk">Opslaan</button><button class="btn ghost" id="soAnn">Annuleren</button>`);
-    const opnieuw = f => b => b.onclick = () => { lees(); f(+b.dataset[Object.keys(b.dataset)[0]]); teken(); };
-    document.querySelectorAll('[data-op]').forEach(opnieuw(i => rijen.splice(i - 1, 0, rijen.splice(i, 1)[0])));
-    document.querySelectorAll('[data-neer]').forEach(opnieuw(i => rijen.splice(i + 1, 0, rijen.splice(i, 1)[0])));
-    document.querySelectorAll('[data-weg]').forEach(opnieuw(i => rijen.splice(i, 1)));
-    document.querySelectorAll('[data-uit]').forEach(opnieuw(i => rijen[i].uit = !rijen[i].uit));
-    $('#soAdd').onclick = () => { lees(); rijen.push({ k: 'anders', naam: '', emoji: '📌', oud: '' }); teken();
+        Hernoem je een eigen soort of een subcategorie, dan gaan je eerdere sessies mee naar de nieuwe naam.</div>
+      <button class="btn" id="soOk">Opslaan</button><button class="btn ghost" id="soAnn">Annuleren</button>`;
+  const subHtml = () => { const s = rijen[bij]; return `<h3>${esc(s.emoji)} ${esc(s.naam || 'Nieuwe soort')}: subcategorieën</h3>
+      <div class="note" style="margin-top:0">Bij Achteraf toevoegen kies je hieruit onder "Precies" (mag leeg blijven).</div>
+      ${s.sub.length ? s.sub.map((t, i) => `<div class="row line" style="gap:6px">
+        <input data-snm="${i}" value="${esc(t.naam)}" maxlength="40" style="flex:1;min-width:0" aria-label="naam" placeholder="bijv. afwas">
+        ${knop('data-sop', i, '▲', i === 0, 'omhoog')}${knop('data-sneer', i, '▼', i === s.sub.length - 1, 'omlaag')}
+        ${knop('data-sweg', i, '×', false, 'weghalen')}</div>`).join('') : '<div class="note">Nog geen subcategorieën.</div>'}
+      <button class="btn ghost small" id="soSubAdd" style="padding:6px 0">+ Subcategorie toevoegen</button>
+      <div class="note">Weghalen: wat je er eerder mee invoerde, houdt die naam in je tijdlijn. Opslaan doe je in de lijst met soorten.</div>
+      <button class="btn" id="soTerug">Klaar</button>`; };
+  const teken = () => {
+    sheet(bij === null ? lijstHtml() : subHtml());
+    const opnieuw = (sel, f) => document.querySelectorAll(`[${sel}]`).forEach(b => b.onclick = () => {
+      lees(); f(+b.getAttribute(sel)); teken(); });
+    if (bij !== null) {
+      const l = rijen[bij].sub;
+      opnieuw('data-sop', i => schuif(l, i, -1)); opnieuw('data-sneer', i => schuif(l, i, 1));
+      opnieuw('data-sweg', i => l.splice(i, 1));
+      $('#soSubAdd').onclick = () => { lees(); l.push({ naam: '', oud: '' }); teken();
+        const nm = document.querySelectorAll('[data-snm]'); nm[nm.length - 1].focus(); };
+      $('#soTerug').onclick = () => { lees(); bij = null; teken(); };
+      return;
+    }
+    opnieuw('data-op', i => schuif(rijen, i, -1)); opnieuw('data-neer', i => schuif(rijen, i, 1));
+    opnieuw('data-weg', i => rijen.splice(i, 1)); opnieuw('data-uit', i => rijen[i].uit = !rijen[i].uit);
+    opnieuw('data-subs', i => bij = i);
+    $('#soAdd').onclick = () => { lees(); rijen.push({ k: 'anders', naam: '', emoji: '📌', oud: '', sub: [] }); teken();
       const nm = document.querySelectorAll('[data-nm]'); nm[nm.length - 1].focus(); };
     $('#soAnn').onclick = klaar;
     $('#soOk').onclick = async () => {
       lees();
-      const schoon = [];
+      const schoon = [], subHernoem = [];
       for (const r of rijen) {
         let naam = String(r.naam || '').trim().replace(/\s+/g, ' ');
         if (!naam && r.k === 'anders') continue;                         // lege nieuwe rij: overslaan
         if (!naam) naam = STANDAARD_SOORTEN.find(v => v.k === r.k).naam;  // vaste soort leeggemaakt: standaardnaam
         if (schoon.some(y => zelfde(y.naam, naam))) return toast(`Twee soorten heten "${naam}"`);
-        schoon.push({ k: r.k, naam, emoji: eenTeken(r.emoji), uit: r.uit, oud: r.oud });
+        const sub = [];
+        for (const t of r.sub) {
+          const tn = String(t.naam || '').trim().replace(/\s+/g, ' ');
+          if (!tn) continue;
+          if (sub.some(y => zelfde(y, tn))) return toast(`${naam}: twee subcategorieën heten "${tn}"`);
+          sub.push(tn);
+          if (t.oud && t.oud !== tn) subHernoem.push({ soort: r.k, vak: r.k === 'anders' ? naam : '', van: t.oud, naar: tn });
+        }
+        schoon.push({ k: r.k, naam, emoji: eenTeken(r.emoji), uit: r.uit, oud: r.oud, sub });
       }
       if (!schoon.some(s => !s.uit)) return toast('Laat minstens één soort zichtbaar');
       const hernoem = schoon.filter(s => s.k === 'anders' && s.oud && s.oud !== s.naam).map(s => ({ van: s.oud, naar: s.naam }));
       const b = $('#soOk'); b.disabled = true; b.textContent = 'Opslaan…';
-      try { D = await api('bewaarSessieSoorten', soortenTekst(schoon), hernoem); render(); toast('Opgeslagen ✓'); klaar(); }
+      try { D = await api('bewaarSessieSoorten', soortenTekst(schoon), hernoem, subHernoem); render(); toast('Opgeslagen ✓'); klaar(); }
       catch(e) { b.disabled = false; b.textContent = 'Opslaan'; }
     };
   };
