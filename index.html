@@ -375,7 +375,7 @@
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
 // Verhoog bij elke wijziging (jjjj.mm.dd, eventueel met -2, -3 als er op één dag meer updates zijn).
-const APP_VERSIE = '2026.12.11-4';
+const APP_VERSIE = '2026.12.11-5';
 const SERVER_MIN = '2026.11.30-1';    // deze app verwacht minstens deze Code.gs-versie (rooster, lessen verbergen, extra agenda, gat tussen lessen, reistijd, taken na vaste tijd, basisweek, voorbereiding per les)
 
 // ================= data & helpers =================
@@ -2670,7 +2670,8 @@ function tijdlijnTekst(ma){
     const tl = tijdlijnOp(s).filter(x => x.soort !== 'les' || x.over); if (!tl.length) continue;
     regels.push(`- ${dagKort(s)}: ` + tl.map(x => x.soort === 'les'
         ? `${x.begin}–${x.eind} ${TL_TEKEN.les} les ${x.naam} OVERGESLAGEN`
-        : `${x.begin}–${x.eind} ${soortTeken(x)} ${x.soort}${x.naam && x.naam !== x.soort ? ' ' + x.naam : ''}${x.sub ? ' · ' + x.sub : ''}`
+        // eigen categorie: alleen de naam ("🚿 Douchen"); "anders" is een opslagdetail (sinds 2026.12.11-5)
+        : `${x.begin}–${x.eind} ${soortTeken(x)} ${x.soort === 'anders' && x.naam ? x.naam : x.soort + (x.naam && x.naam !== x.soort ? ' ' + x.naam : '')}${x.sub ? ' · ' + x.sub : ''}`
           + ` (${uMin(x.min / 60)}${x.blok ? ', blok' : ''}${TELT_MEE.includes(x.soort) ? '' : ', telt niet mee'})`).join(' · '));
     const g = gamenNaStudie(tl);
     if (g !== null) { gameDagen.push(s); if (!g) eerstGamen.push(s); }
