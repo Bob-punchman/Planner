@@ -375,7 +375,7 @@
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
 // Verhoog bij elke wijziging (jjjj.mm.dd, eventueel met -2, -3 als er op één dag meer updates zijn).
-const APP_VERSIE = '2026.12.11-2';
+const APP_VERSIE = '2026.12.11-4';
 const SERVER_MIN = '2026.11.30-1';    // deze app verwacht minstens deze Code.gs-versie (rooster, lessen verbergen, extra agenda, gat tussen lessen, reistijd, taken na vaste tijd, basisweek, voorbereiding per les)
 
 // ================= data & helpers =================
@@ -1143,20 +1143,38 @@ function losseStudie(nu = vandaag()){
   komendeTentamens(nu).filter(t => dagenTot(nu, t.datum) <= LOS_DAGEN).forEach(t => voegToe(t.vak, 'tentamen', t.datum));
   return uit.sort((a, b) => a.datum.localeCompare(b.datum));
 }
+// ---------- timer: School | Privé (sinds 2026.12.11-4) ----------
+// School = je vakken (en losse studie), Privé = gamen, coderen en al je zichtbare categorieën behalve studie.
+// Welke je het laatst koos, onthoudt de app op dit apparaat. De subcategorie kies je bij het stoppen.
+const TIMER_TAB_KEY = 'planner-timer-tab';
+const privTimerKan = () => !!(D && versieMin(D.versie, '2026.12.11-2'));
+const priveSoorten = () => sessieSoorten().filter(x => !x.uit && x.k !== 'studie');
+/** "studie ORC11", "🎮 Gamen", "🚿 Douchen": wat er loopt, met jouw naam en teken. */
+function timerNaam(t){
+  if (t.soort === 'studie') return 'studie ' + t.vak;
+  const x = { soort: t.soort, naam: t.vak, vak: t.vak };
+  return (soortTeken(x) + ' ' + tlNaamZonderSub(x)).trim();
+}
 function timerHtml(){
   const t = D.timer;
   if (t) { const p = !!t.pauzeStart;
     return `<div class="card timer ${p?'pauze':''}"><div class="row"><div class="grow">
-      <div class="sub">${p ? 'Gepauzeerd' : 'Timer loopt'} · ${t.soort==='studie' ? 'studie '+esc(t.vak) : esc(t.soort)}${timerBezig ? ' · opslaan…' : ''}</div>
+      <div class="sub">${p ? 'Gepauzeerd' : 'Timer loopt'} · ${esc(timerNaam(t))}${timerBezig ? ' · opslaan…' : ''}</div>
       <div class="big" id="tKlok">${klok(t)}</div>${t.soort === 'gamen' ? `<div class="sub" id="tOver"></div>` : ''}</div>
       <button class="btn small sec" id="tPauze">${p ? '▶ Verder' : '⏸ Pauze'}</button>
       <button class="btn small" id="tStop">■ Stop</button></div>
       ${t.soort === 'gamen' && gameOverUren(t) > 0 && !(opslag.get(GM_KEY) || {}).door ? `<div class="alert">🎮 Je vrije gametijd van vandaag is op.
         <div class="row" style="margin-top:8px"><button class="btn small" id="tGStop">■ Stop timer</button><button class="btn small sec" id="tGDoor">Nog even door</button></div></div>` : ''}
       <button class="btn ghost" id="tAnn" style="padding:6px;margin-top:4px">Timer annuleren</button></div>`; }
-  return `<div class="card"><div class="sub" style="margin-bottom:8px">Timer starten${timerBezig ? ' · opslaan…' : ''}</div><div class="chips">
+  const prive = privTimerKan() && opslag.get(TIMER_TAB_KEY) === 'prive';
+  const schakel = privTimerKan() ? `<div class="seg small" id="tTab" style="margin-bottom:10px">
+      <button data-v="school" class="${prive ? '' : 'on'}">🎓 School</button><button data-v="prive" class="${prive ? 'on' : ''}">🙂 Privé</button></div>` : '';
+  if (prive) return `<div class="card">${schakel}<div class="sub" style="margin-bottom:8px">Timer starten${timerBezig ? ' · opslaan…' : ''}</div><div class="chips">
+    ${priveSoorten().map((x, i) => `<button class="chip${x.k === 'gamen' ? ' game' : x.k === 'coderen' ? ' code' : ''}" data-tp="${i}">▶ ${esc(x.emoji)} ${esc(x.naam)}</button>`).join('')}</div>
+    <div class="note">Subcategorie kies je bij het stoppen.</div></div>`;
+  return `<div class="card">${schakel}<div class="sub" style="margin-bottom:8px">Timer starten${timerBezig ? ' · opslaan…' : ''}</div><div class="chips">
     ${D.vakken.map(v=>`<button class="chip" data-tv="${esc(v.vak)}">▶ ${esc(v.vak)}</button>`).join('')}
-    <button class="chip game" data-tg="gamen">▶ Gamen</button><button class="chip code" data-tg="coderen">▶ Coderen</button></div>
+    ${privTimerKan() ? '' : '<button class="chip game" data-tg="gamen">▶ Gamen</button><button class="chip code" data-tg="coderen">▶ Coderen</button>'}</div>
     ${(los => los.length ? `<div class="sub" style="margin:10px 0 6px">Ook studie (niet bij je vakken)</div><div class="chips">
       ${los.map(x => `<button class="chip" data-tv="${esc(x.naam)}" title="${x.soort} ${dagKort(x.datum)}">▶ ${x.soort === 'tentamen' ? '📚' : '⏰'} ${esc(x.naam)}</button>`).join('')}</div>` : '')(losseStudie())}</div>`;
 }
@@ -1200,10 +1218,14 @@ function timerKnoppen(){
     const nu = Date.now(), vrij = soort === 'gamen' ? gameVandaag() : 0;
     // gamen: agendamelding op het moment dat je vrije gametijd op is (server zet hem in je agenda "Planner")
     const meldOp = soort === 'gamen' && vrij > 1 / 60 ? nu + vrij * 36e5 : 0;
-    const melding = soort === 'gamen' ? (vrij > 1 / 60 ? 'Gamen: ' + uMin(vrij) + ' vrij' : 'Let op: je vrije gametijd van vandaag is op') : 'Timer gestart: ' + (vak || soort);
+    const melding = soort === 'gamen' ? (vrij > 1 / 60 ? 'Gamen: ' + uMin(vrij) + ' vrij' : 'Let op: je vrije gametijd van vandaag is op') : 'Timer gestart: ' + timerNaam({ soort, vak });
     timerActie(knop, {soort, vak, start: nu, pauzeMs: 0}, melding, 'startTimer', soort, vak, nu, meldOp); };
   document.querySelectorAll('[data-tv]').forEach(b => b.onclick = () => start('studie', b.dataset.tv, b));
   document.querySelectorAll('[data-tg]').forEach(g => g.onclick = () => start(g.dataset.tg, '', g));
+  document.querySelectorAll('#tTab button').forEach(b => b.onclick = () => { opslag.set(TIMER_TAB_KEY, b.dataset.v); render(); });
+  document.querySelectorAll('[data-tp]').forEach(b => b.onclick = () => {
+    const x = priveSoorten()[+b.dataset.tp]; if (!x) return;
+    start(x.k, x.k === 'anders' ? x.naam : '', b); });
   if ($('#tPauze')) $('#tPauze').onclick = e => {
     const t = D.timer, nu = Date.now();
     const rest = t.soort === 'gamen' ? gameVandaag() - verstreken(t) / 36e5 : 0;   // vrije gametijd die nog over is
@@ -1219,20 +1241,40 @@ function timerKnoppen(){
   if ($('#tStop')) $('#tStop').onclick = () => {
     tril();
     const t = D.timer, minuten = Math.round(verstreken(t)/60000);
+    // de categorie van deze timer (voor de subcategorie); alleen met de nieuwe server, die sub bewaart
+    const cat = privTimerKan() && subKan() ? soortVan({ soort: t.soort, vak: t.vak }) : null;
     sheet(`<h3>Timer stoppen</h3>
-      <div class="sub">${t.soort==='studie' ? 'Studie '+esc(t.vak) : t.soort==='coderen' ? 'Coderen' : 'Gamen'} · gemeten ${Math.floor(minuten/60)} u ${minuten%60} min${t.pauzeMs || t.pauzeStart ? ' (zonder pauzes)' : ''}</div>
+      <div class="sub">${esc(timerNaam(t))} · gemeten ${Math.floor(minuten/60)} u ${minuten%60} min${t.pauzeMs || t.pauzeStart ? ' (zonder pauzes)' : ''}</div>
       <label class="f">Opslaan als (minuten)</label><input id="tMin" inputmode="numeric" value="${minuten}">
+      ${cat ? `<label class="f">Precies <span class="sub">(mag leeg)</span></label><select id="tSub"><option value="">— geen —</option>
+        ${cat.sub.map((x, i) => `<option value="${i}">${esc(x)}</option>`).join('')}<option value="nieuw">✏️ Iets anders…</option></select>
+        <div id="tSubNieuw" style="display:none"><input id="tSubNaam" maxlength="40" placeholder="bijv. afwas" style="margin-top:8px">
+        <label class="row" style="margin-top:8px;cursor:pointer"><input type="checkbox" id="tSubOnthoud"><span class="grow">Bewaren onder ${esc(cat.naam)}</span></label></div>` : ''}
       ${minuten > 240 ? '<div class="alert">Dat is lang. Vergeten te stoppen? Pas de minuten aan.</div>' : ''}
-      <div class="note">Wordt opgeteld bij de dag waarop de timer startte.</div>
+      <div class="note">${TELT_MEE.includes(t.soort) ? 'Wordt opgeteld bij de dag waarop de timer startte.' : 'Komt in je tijdlijn (telt nergens bij op).'}</div>
       <div style="height:12px"></div><button class="btn" id="tOk">Opslaan</button><button class="btn ghost" id="tTerug">Timer laten lopen</button>`);
     $('#tTerug').onclick = closeSheet;
+    if ($('#tSub')) $('#tSub').onchange = () => { const n = $('#tSub').value === 'nieuw';
+      $('#tSubNieuw').style.display = n ? '' : 'none'; if (n) $('#tSubNaam').focus(); };
     $('#tOk').onclick = async () => {
       const m = num($('#tMin').value); if (isNaN(m) || m < 0) return toast('Vul minuten in');
+      // subcategorie: gekozen, zelf getypt (bestaat hij al, dan die schrijfwijze) of leeg
+      const sv = $('#tSub') ? $('#tSub').value : '';
+      let sub = sv === 'nieuw' ? $('#tSubNaam').value.trim().replace(/\s+/g, ' ') : sv !== '' ? cat.sub[+sv] : '';
+      if (sv === 'nieuw' && !sub) return toast('Typ de subcategorie, of kies "— geen —"');
+      const subAl = sv === 'nieuw' && cat.sub.find(x => zelfde(x, sub)); if (subAl) sub = subAl;
+      const nieuweLijst = sv === 'nieuw' && !subAl && $('#tSubOnthoud').checked
+        ? sessieSoorten().map(x => x === cat ? Object.assign({}, x, { sub: x.sub.concat([sub]) }) : x) : null;
       const btn = $('#tOk'); btn.disabled = true; btn.textContent = 'Opslaan…'; tril();
       // eerst wat je bij Invullen nog niet had opgeslagen, anders gaat dat verloren (laadInv hieronder leest de sheet opnieuw)
       if (viesDag()) await nuOpslaan();
       // t.start mee: de server controleert of dit nog dezelfde timer is als die op de server
-      try { D = await api('stopTimer', m, t.start); closeSheet(); laadInv(); render(); toast('Opgeslagen ✓ ' + uMin(m/60)); }
+      try {
+        D = sub ? await api('stopTimer', m, t.start, sub) : await api('stopTimer', m, t.start);
+        closeSheet(); laadInv(); render(); toast('Opgeslagen ✓ ' + uMin(m/60));
+        if (nieuweLijst) api('bewaarSessieSoorten', soortenTekst(nieuweLijst), [], [])   // de tijd staat er al; dit mag apart mislukken
+          .then(d => { D = d; achtergrondRender(); }).catch(() => {});
+      }
       catch(e){
         if (isNetwerkFout(e)) { btn.disabled = false; btn.textContent = 'Opslaan'; return; }   // geen internet: later nog eens
         // de server weigerde (verouderde timer): de echte stand ophalen, zodat je ziet wat er nu loopt
@@ -2591,18 +2633,20 @@ function tlNaamZonderSub(x){
   return s ? s.naam : x.soort;
 }
 /** Alles met een begin- en eindtijd op dag s, gesorteerd op begin. metLessen = false: zonder lessen. */
+/** "7:50" → "07:50" (de sheet geeft soms een tijd zonder voorloopnul terug; dan sorteerde 7:50 na 17:52). */
+const uuMm = t => /^\d{1,2}:\d{2}$/.test(String(t || '')) ? hhmm(mins(t)) : t;
 function tijdlijnOp(s, metLessen = true){
   const uit = (D.sessies || []).filter(x => x.datum === s)
-    .map(x => ({ id: x.id, begin: x.begin, eind: x.eind, soort: x.soort, naam: x.vak, sub: x.sub || '', min: x.minuten, blok: false }));
+    .map(x => ({ id: x.id, begin: uuMm(x.begin), eind: uuMm(x.eind), soort: x.soort, naam: x.vak, sub: x.sub || '', min: x.minuten, blok: false }));
   (D.blokken || []).filter(b => b.datum === s && b.klaar && (b.gelogd > 0 || !['studie', 'coderen'].includes(b.soort)))
-    .forEach(b => uit.push({ begin: b.begin, eind: b.eind, soort: b.soort, naam: b.vak || b.wat,
+    .forEach(b => uit.push({ begin: uuMm(b.begin), eind: uuMm(b.eind), soort: b.soort, naam: b.vak || b.wat,
                             min: Math.round(blokUren(b) * 60), blok: true }));
   if (metLessen && lesstatusOnline()) {
     const lo = lessenOp(s);
-    if (lo && lo.lessen) lo.lessen.forEach(l => uit.push({ begin: l.begin, eind: l.eind, soort: 'les', naam: l.titel,
+    if (lo && lo.lessen) lo.lessen.forEach(l => uit.push({ begin: uuMm(l.begin), eind: uuMm(l.eind), soort: 'les', naam: l.titel,
       min: Math.round(blokUren(l) * 60), les: l, over: lesOvergeslagen(s, l) }));
   }
-  return uit.sort((p, q) => p.begin.localeCompare(q.begin));      // 'uu:mm' als tekst sorteert goed
+  return uit.sort((p, q) => mins(p.begin) - mins(q.begin));       // op minuten: werkt ook als er ooit weer "7:50" doorheen glipt
 }
 /** Bij een overgeslagen les: wat deed je in die tijd (alles wat ermee overlapt, behalve andere lessen)? */
 function inPlaatsVan(tl, les){
@@ -2701,15 +2745,18 @@ function lesVenster(s, l){
     } catch(e) { k.disabled = false; k.textContent = over ? 'Toch gegaan' : 'Niet gegaan'; }
   };
 }
-/** Een sessie bekijken en eventueel verwijderen (telde hij mee, dan gaat die tijd er ook af). */
+const wijzigKan = () => !!(D && versieMin(D.versie, '2026.12.11-1'));
+/** Een sessie bekijken, aanpassen of verwijderen (telde hij mee, dan gaat die tijd er ook af). */
 function sessieVenster(x){
   const telt = TELT_MEE.includes(x.soort);
   sheet(`<h3>${soortTeken(x)} ${esc((x.soort === 'studie' || x.soort === 'anders' ? x.vak : tlNaamZonderSub(x)) + (x.sub ? ' · ' + x.sub : ''))}</h3>
-    <div class="sub">${dagKort(x.datum)} · ${x.begin}–${x.eind} · ${uMin(x.minuten / 60)}${telt ? ' opgeslagen' : ' (telt niet mee)'}</div>
+    <div class="sub">${dagKort(x.datum)} · ${uuMm(x.begin)}–${uuMm(x.eind)} · ${uMin(x.minuten / 60)}${telt ? ' opgeslagen' : ' (telt niet mee)'}</div>
     <div style="height:12px"></div>
+    ${wijzigKan() ? '<button class="btn" id="sWijzig">Aanpassen</button>' : ''}
     ${sessieToevoegenKan() ? `<button class="btn danger" id="sDel">Verwijderen</button><div class="note">Verwijderen haalt de sessie uit de tijdlijn${telt ? ' én trekt de tijd weer af van die dag' : ''}.</div>` : ''}
     <button class="btn ghost" id="sTerug">Sluiten</button>`);
   $('#sTerug').onclick = closeSheet;
+  if ($('#sWijzig')) $('#sWijzig').onclick = () => openSessie(x.datum, x);
   if ($('#sDel')) $('#sDel').onclick = async () => {
     const k = $('#sDel'); if (!k.dataset.zeker) { k.dataset.zeker = 1; k.textContent = 'Tik nog een keer: verwijderen'; return; }
     k.disabled = true; k.textContent = 'Verwijderen…';
@@ -2724,19 +2771,23 @@ function sessieVenster(x){
  * Studie, gamen en coderen tellen op bij die dag, net als de timer; de andere soorten staan alleen in de tijdlijn.
  * "Iets anders / nieuw…": eigen naam typen, eventueel meteen bewaren als nieuwe soort in je lijst.
  * Subcategorie (sinds 2026.12.10-2): kiezen uit de lijst van die soort, of zelf typen en eventueel bewaren.
+ * bestaand = een sessie om aan te passen (sinds 2026.12.11-3): zelfde venster, alles alvast ingevuld, opslaan via wijzigSessie.
  */
-function openSessie(datum){
-  const vakken = alleVakken(), eerst = eersteStudie(), eigen = soortenKan();
-  const lijst = sessieSoorten().filter(s => !s.uit && (extraSoortenKan() || TELT_MEE.includes(s.k)));
+function openSessie(datum, bestaand){
+  const eigen = soortenKan(), hoort = bestaand && soortVan(bestaand);
+  const vakken = alleVakken().slice(), eerst = eersteStudie();
+  if (bestaand && bestaand.soort === 'studie' && !vakken.includes(bestaand.vak)) vakken.push(bestaand.vak);   // oud vak blijft kiesbaar
+  // verborgen categorie van deze sessie toch tonen, anders kun je hem niet houden
+  const lijst = sessieSoorten().filter(s => (!s.uit || s === hoort) && (extraSoortenKan() || TELT_MEE.includes(s.k)));
   const opties = lijst.map((s, i) => `<option value="${i}">${esc(s.emoji)} ${esc(s.naam)}</option>`).join('')
     + (extraSoortenKan() ? `<option value="nieuw">✏️ ${eigen ? 'Iets anders / nieuw…' : 'Anders…'}</option>` : '');
   const bewaarVinkje = (id, tekst) => `<label class="row" style="margin-top:8px;cursor:pointer"><input type="checkbox" id="${id}">
         <span class="grow" id="${id}Tekst">${tekst}</span></label>`;
-  sheet(`<h3>Achteraf toevoegen</h3>
+  sheet(`<h3>${bestaand ? 'Aanpassen' : 'Achteraf toevoegen'}</h3>
     <label class="f">Wat</label><select id="sSoort">${opties}</select>
     ${eigen ? '<button class="btn ghost small" id="sLijst" style="padding:4px 0">Lijst bewerken</button>' : ''}
     <div id="sVakRij"><label class="f">Vak</label><select id="sVak">
-      ${vakken.map(v => `<option ${eerst && v === eerst.vak ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></div>
+      ${vakken.map(v => `<option ${bestaand ? (v === bestaand.vak ? 'selected' : '') : eerst && v === eerst.vak ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></div>
     <div id="sNieuwRij" style="display:none"><label class="f">Wat deed je?</label><input id="sOmschr" maxlength="40" placeholder="bijv. koken">
       ${eigen ? bewaarVinkje('sOnthoud', 'Bewaren in mijn lijst') + `
       <div id="sTekenRij" style="display:none"><label class="f">Teken (emoji)</label><input id="sTeken" maxlength="16" value="📌" style="width:90px;text-align:center"></div>` : ''}</div>
@@ -2778,15 +2829,27 @@ function openSessie(datum){
   if ($('#sOnthoud')) $('#sOnthoud').onchange = info;
   if ($('#sSub')) $('#sSub').onchange = () => { info(); if ($('#sSub').value === 'nieuw') $('#sSubNaam').focus(); };
   ['#sBegin', '#sEind'].forEach(s => $(s).addEventListener('input', info));
+  if (bestaand) {                                        // alles invullen zoals het nu is
+    const i = lijst.indexOf(hoort);
+    $('#sSoort').value = i >= 0 ? String(i) : 'nieuw';
+    if (i < 0) $('#sOmschr').value = bestaand.soort === 'anders' ? bestaand.vak : bestaand.soort;
+    $('#sBegin').value = uuMm(bestaand.begin); $('#sEind').value = uuMm(bestaand.eind);
+    info();                                              // vult ook de keuzelijst Precies voor deze categorie
+    if ($('#sSub') && bestaand.sub && hoort) {
+      const j = hoort.sub.findIndex(t => zelfde(t, bestaand.sub));
+      $('#sSub').value = j >= 0 ? String(j) : 'nieuw';
+      if (j < 0) $('#sSubNaam').value = bestaand.sub;
+    }
+  }
   info();
-  $('#sAnn').onclick = closeSheet;
-  if ($('#sLijst')) $('#sLijst').onclick = () => soortenBeheer(() => openSessie(datum));
+  $('#sAnn').onclick = bestaand ? () => sessieVenster(bestaand) : closeSheet;
+  if ($('#sLijst')) $('#sLijst').onclick = () => soortenBeheer(() => openSessie(datum, bestaand));
   $('#sOk').onclick = async () => {
     const k = keuze(), sr = soort();
     let naam = k ? (sr === 'anders' ? k.naam : '') : $('#sOmschr').value.trim().replace(/\s+/g, ' ');
     // getypte naam die al in je lijst staat: die soort gebruiken (zelfde schrijfwijze, dan klopt het teken in de tijdlijn)
-    const bestaand = !k && sessieSoorten().find(s => s.k === 'anders' && zelfde(s.naam, naam));
-    if (bestaand) naam = bestaand.naam;
+    const eigenSoort = !k && sessieSoorten().find(s => s.k === 'anders' && zelfde(s.naam, naam));
+    if (eigenSoort) naam = eigenSoort.naam;
     // subcategorie: gekozen, zelf getypt (bestaat hij al, dan die schrijfwijze) of leeg
     const sv = k && $('#sSub') ? $('#sSub').value : '';
     let sub = sv === 'nieuw' ? $('#sSubNaam').value.trim().replace(/\s+/g, ' ') : sv !== '' ? k.sub[+sv] : '';
@@ -2802,18 +2865,18 @@ function openSessie(datum){
     // iets nieuws voor je lijst: een soort, een verborgen eigen soort weer tonen, of een subcategorie
     let nieuweLijst = null;
     if (!k && $('#sOnthoud') && $('#sOnthoud').checked) {
-      if (!bestaand) nieuweLijst = sessieSoorten().concat([{ k: 'anders', naam, emoji: eenTeken($('#sTeken').value), sub: [] }]);
-      else if (bestaand.uit) nieuweLijst = sessieSoorten().map(s => s === bestaand ? Object.assign({}, s, { uit: false }) : s);
+      if (!eigenSoort) nieuweLijst = sessieSoorten().concat([{ k: 'anders', naam, emoji: eenTeken($('#sTeken').value), sub: [] }]);
+      else if (eigenSoort.uit) nieuweLijst = sessieSoorten().map(s => s === eigenSoort ? Object.assign({}, s, { uit: false }) : s);
     }
     if (sv === 'nieuw' && !subBestaand && $('#sSubOnthoud').checked)
       nieuweLijst = sessieSoorten().map(s => s === k ? Object.assign({}, s, { sub: s.sub.concat([sub]) }) : s);
     const knop = $('#sOk'); knop.disabled = true; knop.textContent = 'Opslaan…';
     try {
       if (viesDag()) await nuOpslaan();      // eerst je niet-opgeslagen invoer, anders overschrijft die straks deze tijd
-      D = await api('voegSessieToe', x);
+      D = bestaand ? await api('wijzigSessie', bestaand.id, x) : await api('voegSessieToe', x);
     } catch(e) { knop.disabled = false; knop.textContent = 'Opslaan'; return; }
     closeSheet(); if (!viesDag()) laadInv(); render();
-    toast('Toegevoegd ✓ ' + uMin(blokUren(x)));
+    toast((bestaand ? 'Aangepast ✓ ' : 'Toegevoegd ✓ ') + uMin(blokUren(x)));
     if (nieuweLijst) api('bewaarSessieSoorten', soortenTekst(nieuweLijst), [], [])   // de sessie staat er al; dit mag apart mislukken
       .then(d => { D = d; achtergrondRender(); }).catch(() => {});
   };
