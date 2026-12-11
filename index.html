@@ -381,7 +381,7 @@
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
 // Verhoog bij elke wijziging (jjjj.mm.dd, eventueel met -2, -3 als er op één dag meer updates zijn).
-const APP_VERSIE = '2026.12.11-6';
+const APP_VERSIE = '2026.12.11-7';
 const SERVER_MIN = '2026.11.30-1';    // deze app verwacht minstens deze Code.gs-versie (rooster, lessen verbergen, extra agenda, gat tussen lessen, reistijd, taken na vaste tijd, basisweek, voorbereiding per les)
 
 // ================= data & helpers =================
@@ -466,9 +466,32 @@ function roep(fn, args, cfg){
   if (IN_GOOGLE) return new Promise((res, rej) => google.script.run.withSuccessHandler(res).withFailureHandler(rej)[fn](...args));
   cfg = cfg || opslag.get(CFG_KEY);
   if (!cfg) return Promise.reject(new Error('Niet gekoppeld'));
+  const t0 = performance.now();
   return fetch(cfg.url, { method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'},
                           body: JSON.stringify({sleutel: cfg.sleutel, fn, args}) })
-    .then(r => r.json()).then(j => { if (!j.ok) throw new Error(j.fout || 'Onbekende fout'); return j.data; });
+    .then(r => r.json()).then(j => {
+      bewaarMeting(fn, performance.now() - t0, j.meting);
+      if (!j.ok) throw new Error(j.fout || 'Onbekende fout'); return j.data; });
+}
+/**
+ * Snelheid meten (sinds 2026.12.11-7): per verzoek hoe lang het in de app duurde (app) en hoe lang de server
+ * bezig was (server, met de delen). App min server = opstarten van Apps Script + internet.
+ * De laatste 30 staan in localStorage; te zien bij ⚙︎ → Versie → Snelheid.
+ */
+const METING_KEY = 'planner-metingen';
+function bewaarMeting(fn, ms, m){
+  const nu = new Date(), tt = n => String(n).padStart(2, '0');
+  const lijst = (opslag.get(METING_KEY) || []).concat([{ tijd: tt(nu.getHours()) + ':' + tt(nu.getMinutes()) + ':' + tt(nu.getSeconds()),
+    fn, app: Math.round(ms), server: m && m.totaal, delen: m ? Object.keys(m).filter(k => k !== 'totaal').map(k => k + ' ' + m[k]).join(', ') : '' }]);
+  opslag.set(METING_KEY, lijst.slice(-30));
+}
+const sec = ms => ms == null ? '–' : (ms / 1000).toFixed(1).replace('.', ',') + ' s';
+function metingHtml(){
+  const lijst = (opslag.get(METING_KEY) || []).slice().reverse();
+  if (!lijst.length) return '<div class="note">Nog geen metingen. Sla iets op en kijk hier opnieuw.</div>';
+  return lijst.map(x => `<div class="exrow"><div class="row"><div class="grow"><b>${esc(x.fn)}</b> <span class="sub">${esc(x.tijd)}</span></div>
+      <div class="name">${sec(x.app)}</div></div>
+    <div class="sub">server ${sec(x.server)}${x.server != null ? ' · opstarten + internet ' + sec(x.app - x.server) : ''}${x.delen ? ' · ' + esc(x.delen) + ' ms' : ''}</div></div>`).join('');
 }
 // Offline: deze schrijfacties worden bewaard en later verstuurd als er geen verbinding is.
 const OFFLINE_FN = ['bewaarDag', 'bewaarReflectie', 'bewaarDeadline', 'bewaarDienst', 'bewaarPeriode', 'verwijderPeriode', 'bewaarKlaar', 'verwijderKlaar'], WACHT_KEY = 'planner-wachtrij';
@@ -3451,6 +3474,9 @@ function openInstellingen(){
       <div class="row line"><div class="grow">Server <span class="sub">(Code.gs)</span></div><div class="name">${esc(D.versie || 'ouder dan 2026.11.15')}</div></div>
       ${!versieMin(D.versie, SERVER_MIN) ? `<div class="alert">Code.gs is ouder dan deze app verwacht (${SERVER_MIN}). Plak de nieuwste Code.gs en kies Implementeren → Implementaties beheren → Nieuwe versie.</div>` : ''}
       ${IN_GOOGLE ? '' : '<button class="btn sec" id="iUpdate" style="margin-top:8px">Controleer op update</button><div class="note" id="iUpdateInfo"></div>'}
+      ${IN_GOOGLE ? '' : `<details style="margin-top:10px" data-geen-auto><summary>Snelheid (laatste verzoeken)</summary>
+        <div id="iMeting">${metingHtml()}</div>
+        <button class="btn ghost small" id="iMetingWis">Wissen</button></details>`}
     </div>
     </div>
     </div>
@@ -3473,6 +3499,7 @@ function openInstellingen(){
   reisEvents();
   $('#iReisAdd').onclick = () => { $('#iReis').insertAdjacentHTML('beforeend', reisRij({})); reisEvents(); $('#iReis .reisrow:last-child .rTekst').focus(); };
   $('#iExtraAdd').onclick = () => { $('#iExtra').insertAdjacentHTML('beforeend', extraRij('', true, '')); exEvents(); $('#iExtra .exrow:last-child .exNaam').focus(); };
+  if ($('#iMetingWis')) $('#iMetingWis').onclick = () => { opslag.weg(METING_KEY); $('#iMeting').innerHTML = metingHtml(); };
   if ($('#iUpdate')) $('#iUpdate').onclick = async () => {
     const info = $('#iUpdateInfo'); info.textContent = 'Kijken op GitHub…';
     try {
