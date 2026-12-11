@@ -375,7 +375,7 @@
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
 // Verhoog bij elke wijziging (jjjj.mm.dd, eventueel met -2, -3 als er op één dag meer updates zijn).
-const APP_VERSIE = '2026.12.11-1';
+const APP_VERSIE = '2026.12.11-2';
 const SERVER_MIN = '2026.11.30-1';    // deze app verwacht minstens deze Code.gs-versie (rooster, lessen verbergen, extra agenda, gat tussen lessen, reistijd, taken na vaste tijd, basisweek, voorbereiding per les)
 
 // ================= data & helpers =================
@@ -2869,48 +2869,68 @@ function soortenBeheer(terug){
   const teken = () => {
     sheet(bij === null ? lijstHtml() : subHtml());
     const opnieuw = (sel, f) => document.querySelectorAll(`[${sel}]`).forEach(b => b.onclick = () => {
-      lees(); f(+b.getAttribute(sel)); teken(); });
+      lees(); f(+b.getAttribute(sel)); tekenMetBewaker(); });
     if (bij !== null) {
       const l = rijen[bij].sub;
       opnieuw('data-sop', i => schuif(l, i, -1)); opnieuw('data-sneer', i => schuif(l, i, 1));
       opnieuw('data-sweg', i => l.splice(i, 1));
-      $('#soSubAdd').onclick = () => { lees(); l.push({ naam: '', oud: '' }); teken();
+      $('#soSubAdd').onclick = () => { lees(); l.push({ naam: '', oud: '' }); tekenMetBewaker();
         const nm = document.querySelectorAll('[data-snm]'); nm[nm.length - 1].focus(); };
-      $('#soTerug').onclick = () => { lees(); bij = null; teken(); };
+      $('#soTerug').onclick = () => { lees(); bij = null; tekenMetBewaker(); };
       return;
     }
     opnieuw('data-op', i => schuif(rijen, i, -1)); opnieuw('data-neer', i => schuif(rijen, i, 1));
     opnieuw('data-weg', i => rijen.splice(i, 1)); opnieuw('data-uit', i => rijen[i].uit = !rijen[i].uit);
     opnieuw('data-subs', i => bij = i);
-    $('#soAdd').onclick = () => { lees(); rijen.push({ k: 'anders', naam: '', emoji: '📌', oud: '', sub: [] }); teken();
+    $('#soAdd').onclick = () => { lees(); rijen.push({ k: 'anders', naam: '', emoji: '📌', oud: '', sub: [] }); tekenMetBewaker();
       const nm = document.querySelectorAll('[data-nm]'); nm[nm.length - 1].focus(); };
-    $('#soAnn').onclick = klaar;
-    $('#soOk').onclick = async () => {
-      lees();
-      const schoon = [], subHernoem = [];
-      for (const r of rijen) {
-        let naam = String(r.naam || '').trim().replace(/\s+/g, ' ');
-        if (!naam && r.k === 'anders') continue;                         // lege nieuwe rij: overslaan
-        if (!naam) naam = STANDAARD_SOORTEN.find(v => v.k === r.k).naam;  // vaste soort leeggemaakt: standaardnaam
-        if (schoon.some(y => zelfde(y.naam, naam))) return toast(`Twee categorieën heten "${naam}"`);
-        const sub = [];
-        for (const t of r.sub) {
-          const tn = String(t.naam || '').trim().replace(/\s+/g, ' ');
-          if (!tn) continue;
-          if (sub.some(y => zelfde(y, tn))) return toast(`${naam}: twee subcategorieën heten "${tn}"`);
-          sub.push(tn);
-          if (t.oud && t.oud !== tn) subHernoem.push({ soort: r.k, vak: r.k === 'anders' ? naam : '', van: t.oud, naar: tn });
-        }
-        schoon.push({ k: r.k, naam, emoji: eenTeken(r.emoji), uit: r.uit, oud: r.oud, sub });
-      }
-      if (!schoon.some(s => !s.uit)) return toast('Laat minstens één categorie zichtbaar');
-      const hernoem = schoon.filter(s => s.k === 'anders' && s.oud && s.oud !== s.naam).map(s => ({ van: s.oud, naar: s.naam }));
-      const b = $('#soOk'); b.disabled = true; b.textContent = 'Opslaan…';
-      try { D = await api('bewaarSessieSoorten', soortenTekst(schoon), hernoem, subHernoem); render(); toast('Opgeslagen ✓'); klaar(); }
-      catch(e) { b.disabled = false; b.textContent = 'Opslaan'; }
-    };
+    $('#soAnn').onclick = () => { sheetBewaker = null; sheetVies = null; klaar(); };   // bewust weggooien
+    $('#soOk').onclick = async () => { if (await bewaar()) { sheetBewaker = null; sheetVies = null; klaar(); } };
   };
-  teken();
+  // Je lijst netjes maken voor opslaan: { fout } of { tekst, hernoem, subHernoem }. Leest eerst wat er nu in de velden staat.
+  const verzamel = () => {
+    lees();
+    const schoon = [], subHernoem = [];
+    for (const r of rijen) {
+      let naam = String(r.naam || '').trim().replace(/\s+/g, ' ');
+      if (!naam && r.k === 'anders') continue;                         // lege nieuwe rij: overslaan
+      if (!naam) naam = STANDAARD_SOORTEN.find(v => v.k === r.k).naam;  // vaste soort leeggemaakt: standaardnaam
+      if (schoon.some(y => zelfde(y.naam, naam))) return { fout: `Twee categorieën heten "${naam}"` };
+      const sub = [];
+      for (const t of r.sub) {
+        const tn = String(t.naam || '').trim().replace(/\s+/g, ' ');
+        if (!tn) continue;
+        if (sub.some(y => zelfde(y, tn))) return { fout: `${naam}: twee subcategorieën heten "${tn}"` };
+        sub.push(tn);
+        if (t.oud && t.oud !== tn) subHernoem.push({ soort: r.k, vak: r.k === 'anders' ? naam : '', van: t.oud, naar: tn });
+      }
+      schoon.push({ k: r.k, naam, emoji: eenTeken(r.emoji), uit: r.uit, oud: r.oud, sub });
+    }
+    if (!schoon.some(s => !s.uit)) return { fout: 'Laat minstens één categorie zichtbaar' };
+    const hernoem = schoon.filter(s => s.k === 'anders' && s.oud && s.oud !== s.naam).map(s => ({ van: s.oud, naar: s.naam }));
+    return { tekst: soortenTekst(schoon), hernoem, subHernoem };
+  };
+  let begin = '';                                        // hoe het was bij openen: om te zien of er iets veranderd is
+  const vies = () => JSON.stringify(verzamel()) !== begin;
+  /** Opslaan als er iets veranderd is. true = klaar (opgeslagen of niets te doen), false = venster moet open blijven. */
+  let bezig = false;
+  const bewaar = async () => {
+    if (bezig) return false;
+    const r = verzamel();
+    if (r.fout) { toast(r.fout); return false; }
+    if (JSON.stringify(r) === begin) return true;
+    bezig = true;
+    const b = $('#soOk'); if (b) { b.disabled = true; b.textContent = 'Opslaan…'; }
+    try { D = await api('bewaarSessieSoorten', r.tekst, r.hernoem, r.subHernoem); }
+    catch(e) { bezig = false; if (b) { b.disabled = false; b.textContent = 'Opslaan'; } return false; }
+    bezig = false; begin = JSON.stringify(r);          // opgeslagen = de nieuwe beginstand
+    render(); toast('Opgeslagen ✓'); return true;
+  };
+  // Wegtikken naast het venster, Android-terug of Esc: eerst opslaan, net als bij de instellingen (sinds 2026.12.11-2).
+  // sheet() zet deze bij elk opnieuw tekenen op null, daarom na elke teken() opnieuw.
+  const tekenMetBewaker = () => { teken(); sheetBewaker = bewaar; sheetVies = vies; };
+  tekenMetBewaker();
+  begin = JSON.stringify(verzamel());              // pas na het tekenen: verzamel leest de velden
 }
 /**
  * Per dag wat vastligt en hoeveel tijd er over is, voor het planningsproject (Claude), zodat dat zonder screenshot
