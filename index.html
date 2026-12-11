@@ -375,7 +375,7 @@
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
 // Verhoog bij elke wijziging (jjjj.mm.dd, eventueel met -2, -3 als er op één dag meer updates zijn).
-const APP_VERSIE = '2026.12.10-3';
+const APP_VERSIE = '2026.12.11-1';
 const SERVER_MIN = '2026.11.30-1';    // deze app verwacht minstens deze Code.gs-versie (rooster, lessen verbergen, extra agenda, gat tussen lessen, reistijd, taken na vaste tijd, basisweek, voorbereiding per les)
 
 // ================= data & helpers =================
@@ -2841,7 +2841,7 @@ function soortenBeheer(terug){
   };
   const knop = (attr, i, tekst, uit, label) => `<button class="btn ghost small" ${attr}="${i}" ${uit ? 'disabled' : ''} aria-label="${label}" title="${label}" style="padding:7px 8px">${tekst}</button>`;
   const schuif = (l, i, d) => l.splice(i + d, 0, l.splice(i, 1)[0]);
-  const lijstHtml = () => `<h3>Soorten bij Achteraf toevoegen</h3>
+  const lijstHtml = () => `<h3>Categorieën bij Achteraf toevoegen</h3>
       <div class="note" style="margin-top:0">Teken, naam en volgorde zoals ze in de keuzelijst staan.</div>
       ${rijen.map((s, i) => `<div class="line" style="padding:6px 0${s.uit ? ';opacity:.5' : ''}"><div class="row" style="gap:6px">
         <input data-em="${i}" value="${esc(s.emoji)}" maxlength="16" style="width:50px;padding:9px 4px;text-align:center" aria-label="teken">
@@ -2852,19 +2852,19 @@ function soortenBeheer(terug){
         ${subKan() ? `<button class="btn ghost small" data-subs="${i}" style="padding:4px 0 0 56px;text-align:left">${s.sub.length
           ? '↳ ' + esc(s.sub.map(t => t.naam).filter(Boolean).join(', ')) + ' · bewerken' : '+ subcategorieën'}</button>` : ''}
       </div>`).join('')}
-      <button class="btn ghost small" id="soAdd" style="padding:6px 0">+ Soort toevoegen</button>
+      <button class="btn ghost small" id="soAdd" style="padding:6px 0">+ Categorie toevoegen</button>
       <div class="note">${TELT_MEE.map(k => esc(rijen.find(s => s.k === k).naam)).join(', ')} tellen op bij je dag; de rest staat alleen in je tijdlijn.
-        Vaste soorten kun je verbergen, eigen soorten weghalen: wat je er eerder mee invoerde blijft in je tijdlijn staan.
-        Hernoem je een eigen soort of een subcategorie, dan gaan je eerdere sessies mee naar de nieuwe naam.</div>
+        Vaste categorieën kun je verbergen, eigen categorieën weghalen: wat je er eerder mee invoerde blijft in je tijdlijn staan.
+        Hernoem je een eigen categorie of een subcategorie, dan gaan je eerdere sessies mee naar de nieuwe naam.</div>
       <button class="btn" id="soOk">Opslaan</button><button class="btn ghost" id="soAnn">Annuleren</button>`;
-  const subHtml = () => { const s = rijen[bij]; return `<h3>${esc(s.emoji)} ${esc(s.naam || 'Nieuwe soort')}: subcategorieën</h3>
+  const subHtml = () => { const s = rijen[bij]; return `<h3>${esc(s.emoji)} ${esc(s.naam || 'Nieuwe categorie')}: subcategorieën</h3>
       <div class="note" style="margin-top:0">Bij Achteraf toevoegen kies je hieruit onder "Precies" (mag leeg blijven).</div>
       ${s.sub.length ? s.sub.map((t, i) => `<div class="row line" style="gap:6px">
         <input data-snm="${i}" value="${esc(t.naam)}" maxlength="40" style="flex:1;min-width:0" aria-label="naam" placeholder="bijv. afwas">
         ${knop('data-sop', i, '▲', i === 0, 'omhoog')}${knop('data-sneer', i, '▼', i === s.sub.length - 1, 'omlaag')}
         ${knop('data-sweg', i, '×', false, 'weghalen')}</div>`).join('') : '<div class="note">Nog geen subcategorieën.</div>'}
       <button class="btn ghost small" id="soSubAdd" style="padding:6px 0">+ Subcategorie toevoegen</button>
-      <div class="note">Weghalen: wat je er eerder mee invoerde, houdt die naam in je tijdlijn. Opslaan doe je in de lijst met soorten.</div>
+      <div class="note">Weghalen: wat je er eerder mee invoerde, houdt die naam in je tijdlijn. Opslaan doe je in de lijst met categorieën.</div>
       <button class="btn" id="soTerug">Klaar</button>`; };
   const teken = () => {
     sheet(bij === null ? lijstHtml() : subHtml());
@@ -2892,7 +2892,7 @@ function soortenBeheer(terug){
         let naam = String(r.naam || '').trim().replace(/\s+/g, ' ');
         if (!naam && r.k === 'anders') continue;                         // lege nieuwe rij: overslaan
         if (!naam) naam = STANDAARD_SOORTEN.find(v => v.k === r.k).naam;  // vaste soort leeggemaakt: standaardnaam
-        if (schoon.some(y => zelfde(y.naam, naam))) return toast(`Twee soorten heten "${naam}"`);
+        if (schoon.some(y => zelfde(y.naam, naam))) return toast(`Twee categorieën heten "${naam}"`);
         const sub = [];
         for (const t of r.sub) {
           const tn = String(t.naam || '').trim().replace(/\s+/g, ' ');
@@ -2903,7 +2903,7 @@ function soortenBeheer(terug){
         }
         schoon.push({ k: r.k, naam, emoji: eenTeken(r.emoji), uit: r.uit, oud: r.oud, sub });
       }
-      if (!schoon.some(s => !s.uit)) return toast('Laat minstens één soort zichtbaar');
+      if (!schoon.some(s => !s.uit)) return toast('Laat minstens één categorie zichtbaar');
       const hernoem = schoon.filter(s => s.k === 'anders' && s.oud && s.oud !== s.naam).map(s => ({ van: s.oud, naar: s.naam }));
       const b = $('#soOk'); b.disabled = true; b.textContent = 'Opslaan…';
       try { D = await api('bewaarSessieSoorten', soortenTekst(schoon), hernoem, subHernoem); render(); toast('Opgeslagen ✓'); klaar(); }
@@ -3239,10 +3239,6 @@ function openInstellingen(){
       <label class="f" style="margin-top:0">Naam van je lesrooster-agenda</label><input id="iAgenda" value="${esc(i.lesAgenda)}">
       <div class="note">${LESSEN && LESSEN.fout ? esc(LESSEN.fout) : LESSEN ? '✓ Gevonden.' : ''} Lessen met dezelfde naam die tegelijk zijn, worden samengevoegd tot de langste.</div>
       <button class="btn ghost small" id="iVerborgen" style="padding:4px 0">${verborgenN ? verborgenN + (verborgenN === 1 ? ' regel' : ' regels') + ' voor verborgen lessen · bekijken' : 'Verborgen lessen · bekijken'}</button></div>
-    <h2>Tijdlijn</h2>
-    <div class="card">
-      <div class="note" style="margin-top:0">${sessieSoorten().filter(s => !s.uit).map(s => esc(s.emoji + ' ' + s.naam)).join(' · ')}</div>
-      <button class="btn ghost small" id="iSoorten" style="padding:4px 0">Soorten bij Achteraf toevoegen · bewerken</button></div>
     <h2>Toetsweekmodus</h2>
     ${veldenKaart(i, 'toetsweek')}
     <h2>Tentamens</h2>
@@ -3320,6 +3316,10 @@ function openInstellingen(){
       <div class="seg" id="iGameMeld"><button data-v="aan" class="${i.gameMelding!=='uit'?'on':''}">Aan</button><button data-v="uit" class="${i.gameMelding==='uit'?'on':''}">Uit</button></div>
       <div class="note">Bij het starten van de gametimer zet de app een afspraak "🎮 Gametijd op" in je agenda "Planner". Je telefoon geeft dan een melding, ook als de app dicht is. Stop je eerder, dan verdwijnt hij weer.</div>
     </div>
+    <h2>Categorieën (Achteraf toevoegen)</h2>
+    <div class="card">
+      <div class="note" style="margin-top:0">${sessieSoorten().filter(s => !s.uit).map(s => esc(s.emoji + ' ' + s.naam)).join(' · ')}</div>
+      <button class="btn ghost small" id="iSoorten" style="padding:4px 0">Categorieën en subcategorieën · bewerken</button></div>
     <h2>Herinneringen (in je agenda)</h2>
     <div class="card">
       <div class="seg" id="iHer"><button data-v="uit" class="${i.herinneringen!=='aan'?'on':''}">Uit</button><button data-v="aan" class="${i.herinneringen==='aan'?'on':''}">Aan</button></div>
