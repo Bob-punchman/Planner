@@ -119,6 +119,12 @@
   .mini{height:8px;background:var(--track);border-radius:99px;overflow:hidden;width:70px;display:inline-block;vertical-align:middle}
   .mini i{display:block;height:100%;background:var(--accent)}
   .sheet-bg{position:fixed;inset:0;background:rgba(30,42,44,.35);z-index:20;display:flex;align-items:flex-end}
+  /* venster open: de pagina erachter scrollt niet mee (sinds 2026.12.11-6). overscroll-behavior: aan het eind van
+     het venster niet doorschuiven naar de pagina; overflow hidden op html: muiswiel/vinger op de grijze achtergrond doet niets.
+     scrollbar-gutter: de ruimte van de scrollbalk blijft gereserveerd, anders springt de pagina opzij als de balk verdwijnt. */
+  html{scrollbar-gutter:stable}
+  html:has(.sheet-bg, .kiezer-bg){overflow:hidden}
+  .sheet-bg, .kiezer-bg, .sheet{overscroll-behavior:contain}
   .sheet{background:var(--bg);width:100%;max-height:92vh;overflow:auto;border-radius:20px 20px 0 0;
     padding:18px 16px calc(20px + env(safe-area-inset-bottom));max-width:680px;margin:0 auto}
   .sheet h3{margin:0 0 6px;font-size:21px}
@@ -375,7 +381,7 @@
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
 // Verhoog bij elke wijziging (jjjj.mm.dd, eventueel met -2, -3 als er op één dag meer updates zijn).
-const APP_VERSIE = '2026.12.11-5';
+const APP_VERSIE = '2026.12.11-6';
 const SERVER_MIN = '2026.11.30-1';    // deze app verwacht minstens deze Code.gs-versie (rooster, lessen verbergen, extra agenda, gat tussen lessen, reistijd, taken na vaste tijd, basisweek, voorbereiding per les)
 
 // ================= data & helpers =================
