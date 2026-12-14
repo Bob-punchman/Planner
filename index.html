@@ -327,6 +327,11 @@
   .blok.reis{background:repeating-linear-gradient(135deg,var(--soft) 0 6px,transparent 6px 12px);border-left-color:var(--muted);opacity:.85}
   .ag.reis{opacity:.7}
   .blok.reis.achter{opacity:.3}
+  .blok.voorbeeld{background:repeating-linear-gradient(135deg,var(--accent-soft) 0 6px,transparent 6px 12px);border:2px dashed var(--accent);cursor:default}
+  .blok.botst{outline:2px solid var(--warn);outline-offset:-2px}
+  .ag.voorbeeld{border:2px dashed var(--accent);border-radius:8px;padding-left:6px}
+  .ag.botst .grow{color:var(--warn);font-weight:600}
+  .voorbeeldbalk{border:2px dashed var(--accent)}
   .blok.anders{background:var(--card);border:1px dashed var(--line);border-left:3px solid var(--muted)}
   .blok.klaar{opacity:.55}
   .blok.klaar .bt{text-decoration:line-through}
@@ -383,7 +388,7 @@
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
 // Verhoog bij elke wijziging (jjjj.mm.dd, eventueel met -2, -3 als er op één dag meer updates zijn).
-const APP_VERSIE = '2026.12.14-1';
+const APP_VERSIE = '2026.12.14-2';
 const SERVER_MIN = '2026.11.30-1';    // deze app verwacht minstens deze Code.gs-versie (rooster, lessen verbergen, extra agenda, gat tussen lessen, reistijd, taken na vaste tijd, basisweek, voorbereiding per les)
 
 // ================= data & helpers =================
@@ -1160,6 +1165,7 @@ $('#gear').onclick = () => { instLaatste = null; openInstellingen(); };
 
 function render(){
   if (view === 'diensten') { view = 'maand'; maandTab = 'diensten'; }
+  if (view !== 'rooster') VOORBEELD = null;          // voorbeelddienst hoort alleen bij het rooster
   if (view !== laatsteView) {        // onthouden waar je vandaan kwam, voor de terugknop
     if (!terugBezig && laatsteView) viewStapel = viewStapel.concat(laatsteView).slice(-20);
     laatsteView = view; terugBezig = false;
@@ -2140,8 +2146,12 @@ function dienstCheck(c){
   const bezet = { b: ds.b - rd, e: ds.e + rd };                     // dienst plus reistijd heen en terug
   const netto = nettoU(Object.assign({}, c, { pauze: stdPauze(brutoU(c)) }));
   const botst = [], zwaar = [], licht = [], goed = [];
+  // Staat precies deze dienst al in je rooster? Dan niet met zichzelf vergelijken en zijn uren niet dubbel tellen
+  // (sinds 2026.12.14-2; daarvoor gaf een al ingeplande dienst "Botst" en bijv. 18 u school + werk).
+  const al = dienstenOp(s).find(x => x.begin === c.begin && x.eind === c.eind) || null;
+  const anderen = dienstenOp(s).filter(x => x !== al);
   // 1. vaste dingen op die dag
-  dienstenOp(s).forEach(x => { const m = minuten(x); if (overlapt(bezet, m)) botst.push(`${W()}: dienst ${tijdTxt(m)}`); });
+  anderen.forEach(x => { const m = minuten(x); if (overlapt(bezet, m)) botst.push(`${W()}: dienst ${tijdTxt(m)}`); });
   const lo = lessenOp(s);
   let lesU = 0;
   if (lo === null) licht.push('Lesrooster laadt nog…');
@@ -2163,9 +2173,9 @@ function dienstCheck(c){
   if (t) zwaar.push(`📚 tentamen ${t.vak} ${t.datum === s ? 'die dag' : 'de dag erna'}`);
   const m = toetsweek(s, false, Math.min(7, Number(I().toetsweekDagen) || 7));
   if (m && !t) zwaar.push(`📚 toetsweek: ${m.t.vak} over ${m.dagen} d`);
-  const r = weekPlan(maandag(s)).ruimte - netto;
+  const r = weekPlan(maandag(s)).ruimte - (al ? 0 : netto);         // al ingepland = zit al in de ruimte
   if (r < -0.25) zwaar.push(`studie past in week ${weekNr(s)} niet meer (±${uD(-r)} tekort)`);
-  const max = Number(I().maxPerDag) || 0, dag = lesU + dienstenOp(s).reduce((x, y) => x + nettoU(y), 0) + netto;
+  const max = Number(I().maxPerDag) || 0, dag = lesU + anderen.reduce((x, y) => x + nettoU(y), 0) + netto;
   if (max && dag > max + 0.01) licht.push(`${u(Math.round(dag * 10) / 10)} u school + werk die dag (max ${u(max)})`);
   // 3. de dag eromheen
   const dl = D.deadlines.find(x => !x.klaar && (x.datum === s || x.datum === plus(s, 1)));
@@ -2178,7 +2188,67 @@ function dienstCheck(c){
   if (vrijeAvond(s) && ds.e > 18 * 60) licht.push('avond die je vrijhoudt');
   if (['12-31', '01-01'].includes(s.slice(5))) licht.push('oud & nieuw');
   const vk = vakantieOp(s); if (vk && !m && !t) goed.push(vk.soort === 'zomer' ? 'zomervakantie' : 'vakantie: goed moment voor extra uren');
-  return { netto, botst, zwaar, licht, goed };
+  return { netto, botst, zwaar, licht, goed, al: !!al };
+}
+/** Oordeel van de dienstchecker: [css-klasse van de badge, tekst]. */
+const dienstOordeel = (x, kort) => x.al ? ['none', 'Al ingepland'] : x.botst.length ? ['warn', 'Botst']
+  : x.zwaar.length ? ['none', kort ? 'Liever niet' : 'Kan, liever niet'] : ['', 'Kan'];
+/**
+ * Wat levert dienst c op (sinds 2026.12.14-2)? Bruto, met je uurloon en bonusgrenzen (⚙︎ → Werk).
+ * Een dienst die je over een grens tilt, geeft het hogere uurloon over álle uren van die maand.
+ * Nieuwe dienst = toeslag 100% (150% kies je pas bij inplannen, op een feestdag). null = geen uurloon ingesteld.
+ */
+function loonEffect(c, netto){
+  const i = I(); if (!(Number(i.loonBasis) > 0)) return null;
+  const ym = c.datum.slice(0, 7), mi = maandInfo(ym);
+  const gewogen = mi.ds.reduce((t, x) => t + nettoU(x) * (x.toeslag || 100) / 100, 0);   // zelfde som als maandInfo
+  const tot2 = mi.tot + netto, t1 = tarief(mi.tot), t2 = tarief(tot2);
+  const na = (gewogen + netto) * t2, plus = na - mi.bruto;
+  const grens = t2 > t1 ? (i.grens2 > 0 && mi.tot < i.grens2 && tot2 >= i.grens2 ? i.grens2 : i.grens1) : 0;
+  const sprong = (t2 - t1) * gewogen;                    // extra over de uren die je al had
+  return { ym, plus, kort: `+${euro(plus)} bruto`, html: `
+    <div class="sub" style="margin-top:6px">💶 ${ymNaam(ym)}: ${u(mi.tot)} → ${u(tot2)} u · bruto ${euro(mi.bruto)} → ${euro(na)} (<b>+${euro(plus)}</b>)</div>
+    ${grens ? `<div class="okbox">⚡ Hiermee kom je over de ${grens}-uursgrens: hoger uurloon over álle uren van ${ymNaam(ym)} (+${euro(sprong)} van de ${euro(plus)}).</div>` : grensTekst(tot2)}` };
+}
+// ================= DIENST ALS VOORBEELD IN HET ROOSTER (sinds 2026.12.14-2) =================
+// Tik op een dienst in de dienstchecker → het rooster opent op die dag (telefoon) of week (pc), met de dienst
+// gestreept als voorbeeld erin. Wat ermee botst krijgt een rode rand; tik op een blok om het te verschuiven.
+let VOORBEELD = null;                                   // { datum, begin, eind, waar } of null
+function bekijkDienst(c){
+  VOORBEELD = { datum: c.datum, begin: c.begin, eind: c.eind, waar: c.waar || '' };
+  view = 'rooster'; rd = c.datum; render(); window.scrollTo(0, 0);
+}
+/** De voorbeelddienst (en zijn reistijd) op dag s, als rooster-items. */
+function voorbeeldItems(s){
+  if (!VOORBEELD || VOORBEELD.datum !== s) return [];
+  const c = VOORBEELD, m = minuten(c), rm = reisMin(c.waar);
+  const uit = [Object.assign({}, m, { soort: 'voorbeeld', titel: '👀 ' + W() + (c.waar ? ' · ' + c.waar : ''), sub: 'voorbeeld', tijd: c.begin + '–' + c.eind })];
+  if (rm > 0) [{ b: m.b - rm, e: m.b }, { b: m.e, e: m.e + rm }].forEach(x =>
+    uit.push(Object.assign(x, { soort: 'reis', titel: '🚆 reizen', sub: 'voorbeeld', tijd: hhmm(x.b) + '–' + hhmm(x.e) })));
+  return uit;
+}
+function voorbeeldBalk(){
+  if (!VOORBEELD) return '';
+  const c = VOORBEELD, x = dienstCheck(c), l = x.al ? null : loonEffect(c, x.netto), [kl, oordeel] = dienstOordeel(x);
+  const waarom = x.botst.concat(x.zwaar, x.licht);
+  return `<div class="card voorbeeldbalk"><div class="row"><div class="grow">
+      <div class="name">👀 Voorbeeld: ${esc(W())} ${dagKort(c.datum)} ${c.begin}–${c.eind}</div>
+      <div class="sub">${u(x.netto)} u netto${l ? ' · ' + l.kort : ''}${x.al ? ' · staat al in je rooster' : ''}</div></div>
+      <span class="badge ${kl}">${oordeel}</span></div>
+    ${waarom.length ? `<div class="sub" style="margin-top:6px">${esc(waarom.join(' · '))}</div>` : ''}
+    ${l ? l.html : ''}
+    <div class="note">Rode rand = zit in de weg. Tik op je eigen blok om het te verschuiven.</div>
+    <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:6px">
+      ${x.al ? '' : '<button class="btn sec small" id="vbPlan">Als dienst inplannen</button>'}
+      <button class="btn ghost small" id="vbTerug">‹ Dienstchecker</button>
+      <button class="btn ghost small" id="vbSluit">Voorbeeld sluiten</button></div></div>`;
+}
+function voorbeeldKnoppen(){
+  if (!VOORBEELD) return;
+  const c = VOORBEELD;
+  if ($('#vbPlan')) $('#vbPlan').onclick = () => openDienst({ datum: c.datum, begin: c.begin, eind: c.eind, waar: c.waar });
+  if ($('#vbTerug')) $('#vbTerug').onclick = () => { VOORBEELD = null; view = 'maand'; maandTab = 'werk'; ym = c.datum.slice(0, 7); render(); };
+  if ($('#vbSluit')) $('#vbSluit').onclick = () => { VOORBEELD = null; render(); };
 }
 /**
  * Lijst met beschikbare diensten lezen. Werkt met twee vormen (door elkaar mag ook):
@@ -2235,7 +2305,7 @@ function dienstLijstUit(){
   const el = $('#dcUit'); if (!el) return;
   const { diensten, fout } = leesDienstLijst(CHECK.lijst);
   if (!diensten.length && !fout.length) { el.innerHTML = '<div class="note">Plak je lijst hierboven.</div>'; return; }
-  const rang = x => x.botst.length ? 2 : x.zwaar.length ? 1 : 0;
+  const rang = x => x.al ? 3 : x.botst.length ? 2 : x.zwaar.length ? 1 : 0;   // al ingepland onderaan
   const rijen = diensten.filter(c => c.datum >= vandaag()).map((c, i) => {
     const x = dienstCheck(c);
     // twee diensten uit dezelfde lijst die elkaar overlappen: je kunt er maar één nemen
@@ -2245,16 +2315,17 @@ function dienstLijstUit(){
   }).sort((p, q) => rang(p.x) - rang(q.x) || (p.c.datum + p.c.begin).localeCompare(q.c.datum + q.c.begin));
   const verleden = diensten.length - rijen.length;
   LIJST = rijen.map(r => r.c);
-  const badge = x => x.botst.length ? ['warn', 'Botst'] : x.zwaar.length ? ['none', 'Liever niet'] : ['', 'Kan'];
+  const badge = x => dienstOordeel(x, true);
   el.innerHTML = `<div class="sub" style="margin-top:10px">${rijen.length} ${rijen.length === 1 ? 'dienst' : 'diensten'} gevonden${verleden ? ` (${verleden} al geweest, overgeslagen)` : ''}</div>
-    ${rijen.map(({ c, x }, k) => { const [kl, l] = badge(x), waarom = x.botst.concat(x.zwaar, x.licht);
-      return `<div class="list-item" style="cursor:default"><div class="grow">
-        <div class="name">${dagKort(c.datum)} ${c.begin}–${c.eind} <span class="sub">${u(x.netto)} u</span></div>
-        <div class="sub">${c.waar ? esc(c.waar) + (waarom.length ? ' · ' : '') : ''}${esc(waarom.join(' · '))}</div></div>
-        <span class="badge ${kl}">${l}</span><button class="btn ghost small" data-dcplan="${k}" aria-label="inplannen">＋</button></div>`; }).join('')}
+    ${rijen.map(({ c, x }, k) => { const [kl, l] = badge(x), waarom = x.botst.concat(x.zwaar, x.licht), loon = x.al ? null : loonEffect(c, x.netto);
+      return `<div class="list-item" style="cursor:default"><div class="grow" data-dcbekijk="${k}" style="cursor:pointer">
+        <div class="name">${dagKort(c.datum)} ${c.begin}–${c.eind} <span class="sub">${u(x.netto)} u${loon ? ' · ' + loon.kort : ''}</span></div>
+        <div class="sub">${c.waar ? esc(c.waar) + (waarom.length ? ' · ' : '') : ''}${esc(waarom.join(' · '))}${x.al ? (c.waar || waarom.length ? ' · ' : '') + 'staat al in je rooster' : ''}</div></div>
+        <span class="badge ${kl}">${l}</span>${x.al ? '<span class="vink-plek"></span>' : `<button class="btn ghost small" data-dcplan="${k}" aria-label="inplannen">＋</button>`}</div>`; }).join('')}
     ${fout.length ? `<div class="note">Niet herkend: ${fout.map(esc).join(' · ')}</div>` : ''}
-    <div class="note">＋ = als dienst inplannen. Bovenaan wat het best past.</div>`;
+    <div class="note">Tik op een dienst = bekijken in je rooster, met wat hij oplevert. ＋ = als dienst inplannen. Bovenaan wat het best past.</div>`;
   el.querySelectorAll('[data-dcplan]').forEach(b => b.onclick = () => { const c = LIJST[+b.dataset.dcplan]; openDienst({ datum: c.datum, begin: c.begin, eind: c.eind, waar: c.waar || '' }); });
+  el.querySelectorAll('[data-dcbekijk]').forEach(b => b.onclick = () => bekijkDienst(LIJST[+b.dataset.dcbekijk]));
 }
 let LIJST = [];
 /** Kaart: invulvelden + uitkomst. De uitkomst ververst los (zie dienstCheckKnoppen), zodat je focus in het veld blijft. */
@@ -2281,17 +2352,20 @@ function dienstCheckUit(){
   const c = CHECK;
   if (!c.datum || !/^\d{2}:\d{2}$/.test(c.begin) || !/^\d{2}:\d{2}$/.test(c.eind)) { el.innerHTML = '<div class="note">Vul datum, begin- en eindtijd in.</div>'; return; }
   if (c.datum < vandaag()) { el.innerHTML = '<div class="note">Die datum is al geweest.</div>'; return; }
-  const x = dienstCheck(c);
-  const [kl, oordeel] = x.botst.length ? ['warn', 'Botst'] : x.zwaar.length ? ['none', 'Kan, liever niet'] : ['', 'Kan'];
+  const x = dienstCheck(c), l = x.al ? null : loonEffect(c, x.netto);
+  const [kl, oordeel] = dienstOordeel(x);
   const lijst = (titel, l) => l.length ? `<div class="sub" style="margin-top:6px">${titel}</div>${l.map(t => `<div>· ${esc(t)}</div>`).join('')}` : '';
-  const ym = c.datum.slice(0, 7), na = maandInfo(ym).tot + x.netto;
+  const ym = c.datum.slice(0, 7), na = maandInfo(ym).tot + (x.al ? 0 : x.netto);
   el.innerHTML = `<div class="row" style="margin-top:10px"><div class="grow"><div class="name">${dagKort(c.datum)} ${c.begin}–${c.eind}</div>
-      <div class="sub">${u(x.netto)} u netto · ${ymNaam(ym)} wordt ${u(na)} u</div></div><span class="badge ${kl}">${oordeel}</span></div>
+      <div class="sub">${u(x.netto)} u netto · ${ymNaam(ym)} ${x.al ? 'heeft' : 'wordt'} ${u(na)} u${x.al ? ' (deze dienst staat al in je rooster)' : ''}</div></div><span class="badge ${kl}">${oordeel}</span></div>
     ${lijst('Overlapt met', x.botst)}${lijst('Tegen je eigen regels', x.zwaar)}${lijst('Let op', x.licht)}${lijst('Pluspunt', x.goed)}
-    ${!x.botst.length && !x.zwaar.length && !x.licht.length ? '<div class="okbox">Niets in de weg.</div>' : ''}
-    ${grensTekst(na)}
-    <button class="btn sec" id="dcPlan" style="margin-top:8px">Als dienst inplannen</button>`;
-  $('#dcPlan').onclick = () => openDienst({ datum: c.datum, begin: c.begin, eind: c.eind, waar: c.waar });
+    ${!x.al && !x.botst.length && !x.zwaar.length && !x.licht.length ? '<div class="okbox">Niets in de weg.</div>' : ''}
+    ${l ? l.html : x.al ? '' : grensTekst(na)}
+    <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:8px">
+      <button class="btn sec" id="dcBekijk">👀 Bekijk in rooster</button>
+      ${x.al ? '' : '<button class="btn sec" id="dcPlan">Als dienst inplannen</button>'}</div>`;
+  $('#dcBekijk').onclick = () => bekijkDienst(c);
+  if ($('#dcPlan')) $('#dcPlan').onclick = () => openDienst({ datum: c.datum, begin: c.begin, eind: c.eind, waar: c.waar });
 }
 function dienstCheckKnoppen(){
   if (!$('#dcUit')) return;                        // kaart verborgen via Indeling
@@ -4695,7 +4769,10 @@ function roosterItems(s){
   reisOp(s).forEach(r => uit.push({ b: r.b, e: r.e, soort: 'reis', titel: '🚆 reizen', sub: r.titel, tijd: hhmm(r.b) + '–' + hhmm(r.e) }));
   blokken().filter(b => b.datum === s).forEach(b => uit.push(Object.assign(minuten(b), { soort: b.soort, titel: blokNaam(b),
     sub: b.soort === 'studie' && b.vak && b.wat && b.wat !== b.vak ? b.vak : '', tijd: b.begin + '–' + b.eind, blok: b.id, klaar: b.klaar })));
-  return uit.sort((a, b) => a.b - b.b || b.e - a.e);
+  // voorbeelddienst uit de dienstchecker: wat ermee (of met zijn reistijd) overlapt krijgt een rode rand
+  const vb = voorbeeldItems(s);
+  if (vb.length) uit.forEach(x => { if (!x.uit && vb.some(v => overlapt(v, x))) x.botst = true; });
+  return uit.concat(vb).sort((a, b) => a.b - b.b || b.e - a.e);
 }
 /** Dingen zonder (echte) duur op dag s: deadlines, tentamens, vakantie, weg. */
 function roosterKop(s){
@@ -4791,11 +4868,12 @@ function renderRooster(){
       ${kop.length ? `<div class="kopchips">${kop.map(k => `<span class="kopchip">${esc(k)}</span>`).join('')}</div>` : ''}
       ${dagRooster(rd)}`;
   }
-  $('#main').innerHTML = `<div class="rooster-wrap"><div class="rooster-hoofd">${links}</div>
+  $('#main').innerHTML = `<div class="rooster-wrap"><div class="rooster-hoofd">${voorbeeldBalk()}${links}</div>
     <div class="rooster-zij">${takenKaarten()}</div></div>`;
   roosterKnoppen();
   takenKnoppen();
   lesKnoppen();
+  voorbeeldKnoppen();
   if ($('#rVerborgen')) $('#rVerborgen').onclick = verborgenLessen;
 }
 
@@ -4824,7 +4902,7 @@ function weekRooster(ma){
 function itemHtml(x, start){
   const top = (x.b - start) / 30 * SLOT, h = Math.max(SLOT - 4, (x.e - x.b) / 30 * SLOT - 2);
   const data = x.blok ? `data-blok="${x.blok}"` : x.dienst ? `data-dienst="${x.dienst}"` : x.les ? lesData(x.les) : x.extra ? extraData(x.extra) : '';
-  return `<div class="blok ${x.soort} ${x.klaar ? 'klaar' : ''} ${x.uit ? 'uit' : ''}" ${data} title="${esc(x.tijd + ' ' + x.titel)}"
+  return `<div class="blok ${x.soort} ${x.klaar ? 'klaar' : ''} ${x.uit ? 'uit' : ''} ${x.botst ? 'botst' : ''}" ${data} title="${esc(x.tijd + ' ' + x.titel)}"
     style="top:${top}px;height:${h}px;left:calc(${x.l / x.n * 100}% + 2px);width:calc(${100 / x.n}% - 4px);${x.stijl || ''}">
     <div class="bt">${x.klaar ? '✓ ' : ''}${esc(x.titel)}</div>${h > SLOT ? `<div class="bs">${esc(x.tijd)}${x.sub ? ' · ' + esc(x.sub) : ''}</div>` : ''}</div>`;
 }
@@ -4833,9 +4911,9 @@ function dagRooster(s){
   const items = roosterItems(s);
   if (!items.length) return `<div class="card"><div class="empty">Nog niets gepland. Tik op + Blok.</div></div>`;
   return `<div class="card">${items.map(x => x.blok
-    ? `<div class="ag blokrij ${x.soort} ${x.klaar ? 'klaar' : ''}"><button class="vink" data-bvink="${x.blok}" aria-label="afvinken">${x.klaar ? '✓' : ''}</button>
+    ? `<div class="ag blokrij ${x.soort} ${x.klaar ? 'klaar' : ''} ${x.botst ? 'botst' : ''}"><button class="vink" data-bvink="${x.blok}" aria-label="afvinken">${x.klaar ? '✓' : ''}</button>
         <span class="tijd">${x.tijd}</span><span class="grow" data-blok="${x.blok}" style="cursor:pointer"><span class="bolletje ${x.soort}"></span>${esc(x.titel)}${x.sub ? ` <span class="sub">${esc(x.sub)}</span>` : ''}</span></div>`
-    : `<div class="ag ${x.soort === 'werk' ? 'werk' : ''} ${x.uit ? 'uitgevallen' : ''}" ${x.dienst ? `data-dienst="${x.dienst}"` : x.les ? lesData(x.les) : x.extra ? extraData(x.extra) : ''} style="cursor:pointer"><span class="vink-plek">${x.extra ? `<span class="bolletje extra"${extraBolStijl(x.extra)}></span>` : ''}</span>
+    : `<div class="ag ${x.soort === 'werk' ? 'werk' : ''} ${x.uit ? 'uitgevallen' : ''} ${x.botst ? 'botst' : ''} ${x.soort === 'voorbeeld' ? 'voorbeeld' : ''}" ${x.dienst ? `data-dienst="${x.dienst}"` : x.les ? lesData(x.les) : x.extra ? extraData(x.extra) : ''} style="cursor:pointer"><span class="vink-plek">${x.extra ? `<span class="bolletje extra"${extraBolStijl(x.extra)}></span>` : ''}</span>
         <span class="tijd">${x.tijd}</span><span class="grow">${esc(x.titel)}${x.sub ? ` <span class="sub">${esc(x.sub)}</span>` : ''}</span></div>`).join('')}</div>`;
 }
 
@@ -4886,7 +4964,7 @@ function renderBasisEdit(){
   const { ref, achter } = basisEdit, bw = basisWeek(), { a, b } = actieveDag();
   const per = [...Array(7)].map((_, k) => {
     const s = plus(ref, k);
-    const bg = achter ? roosterItems(s).filter(x => !x.blok).map(x => Object.assign({}, x, { achter: true })) : [];
+    const bg = achter ? roosterItems(s).filter(x => !x.blok && x.sub !== 'voorbeeld').map(x => Object.assign({}, x, { achter: true })) : [];
     const eigen = bw.map((x, i) => ({ x, i })).filter(y => y.x.dag === k).map(({ x, i }) => Object.assign(minuten(x),
       { soort: x.soort, titel: blokNaam(x), tijd: x.begin + '–' + x.eind, bw: i }));
     // achtergrond over de volle breedte, achter je eigen blokken (die krijgen hun eigen banen)
