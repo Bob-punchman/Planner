@@ -313,6 +313,8 @@
   .blok .bt{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .blok .bs{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .blok.les{background:var(--soft);border-left-color:var(--muted)}
+  .blok.les.uit{opacity:.55} .blok.les.uit .bt{text-decoration:line-through}
+  .ag.uitgevallen .grow{text-decoration:line-through;color:var(--muted)}
   .blok.werk{background:var(--accent-soft);border-left-color:var(--accent)}
   .blok.studie{background:var(--info-soft);border-left-color:var(--info)}
   .blok.sport{background:var(--ok-soft);border-left-color:var(--ok)}
@@ -381,7 +383,7 @@
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
 // Verhoog bij elke wijziging (jjjj.mm.dd, eventueel met -2, -3 als er op één dag meer updates zijn).
-const APP_VERSIE = '2026.12.11-7';
+const APP_VERSIE = '2026.12.14-1';
 const SERVER_MIN = '2026.11.30-1';    // deze app verwacht minstens deze Code.gs-versie (rooster, lessen verbergen, extra agenda, gat tussen lessen, reistijd, taken na vaste tijd, basisweek, voorbereiding per les)
 
 // ================= data & helpers =================
@@ -594,14 +596,23 @@ function lessenWeek(ma){
   if (ma < maandag(LESSEN.van) || ma > LESSEN.tot)     // buiten wat bij het opstarten is opgehaald
     return { lessen: [], buiten: true };
   const regels = D ? lesRegels() : [];
-  const lijst = LESSEN.lessen.filter(l => l.datum >= ma && l.datum <= plus(ma, 6) && !lesVerborgen(l, regels));
+  // afspraken uit een extra agenda die als les tellen (sinds 2026.12.14-1); extra = de oorspronkelijke afspraak
+  const extraLes = (EXTRA && EXTRA.items || []).filter(x => x.datum >= ma && x.datum <= plus(ma, 6) && isExtraLes(x))
+    .map(x => ({ datum: x.datum, begin: x.begin, eind: x.eind, titel: x.titel, waar: '', uren: blokUren(x), extra: x }));
+  const lijst = LESSEN.lessen.filter(l => l.datum >= ma && l.datum <= plus(ma, 6) && !lesVerborgen(l, regels)).concat(extraLes);
   // Zelfde titel op dezelfde dag en ze overlappen (andere groep, tentamen met/zonder verlenging): alleen de langste tonen.
   // Even lang (precies dubbel)? Dan de eerste.
   const duur = l => minuten(l).e - minuten(l).b;
-  return { lessen: lijst.filter((l, i) => !lijst.some((x, j) => j !== i && x.datum === l.datum && x.titel === l.titel
-    && minuten(x).b < minuten(l).e && minuten(x).e > minuten(l).b && (duur(x) > duur(l) || (duur(x) === duur(l) && j < i)))) };
+  const alle = lijst.filter((l, i) => !lijst.some((x, j) => j !== i && x.datum === l.datum && x.titel === l.titel
+    && minuten(x).b < minuten(l).e && minuten(x).e > minuten(l).b && (duur(x) > duur(l) || (duur(x) === duur(l) && j < i))));
+  // Uitgevallen lessen (sinds 2026.12.14-1) apart: die tijd is vrij, dus ze tellen nergens mee (lesuren, vrije tijd,
+  // reistijd, dienstchecker). Ze worden alleen getoond (rooster, Agenda, tijdlijn), doorgestreept.
+  const uit = alle.filter(l => lesStatus(l.datum, l) === 'uit');
+  return { lessen: alle.filter(l => !uit.includes(l)), uitgevallen: uit };
 }
-function lessenOp(s){ const w=lessenWeek(maandag(s)); if (!w || w.fout) return w; return {lessen: w.lessen.filter(l=>l.datum===s), buiten: w.buiten}; }
+/** Lessen op dag s: { lessen, uitgevallen, buiten }. lessen = wat meetelt; uitgevallen = alleen om te tonen. */
+function lessenOp(s){ const w=lessenWeek(maandag(s)); if (!w || w.fout) return w;
+  return {lessen: w.lessen.filter(l=>l.datum===s), uitgevallen: (w.uitgevallen || []).filter(l=>l.datum===s), buiten: w.buiten}; }
 
 /** Extra agenda's (⚙︎ → Werk en agenda), bijv. van een vereniging: alleen om te tonen in Rooster en Agenda.
  *  Ze tellen niet mee in je studieplan. Opgehaald bij het opstarten, voor dezelfde periode als de lessen. */
@@ -618,7 +629,38 @@ function haalExtraOp(){
 const kleurOk = k => /^#[0-9a-f]{3,8}$/i.test(String(k || ''));
 const extraKleurStijl = x => kleurOk(x && x.kleur) ? `border-left-color:${x.kleur};background:color-mix(in srgb, ${x.kleur} 24%, var(--card));` : '';
 const extraBolStijl = x => kleurOk(x && x.kleur) ? ` style="background:${x.kleur}"` : '';
-const extraOp = s => (EXTRA && EXTRA.items || []).filter(x => x.datum === s);
+/** Alle afspraken uit je extra agenda's op dag s, ook die als les tellen. */
+const extraOpAlles = s => (EXTRA && EXTRA.items || []).filter(x => x.datum === s);
+/** Afspraken op dag s, zonder die als les tellen: die staan bij de lessen (lessenWeek), anders tellen ze dubbel. */
+const extraOp = s => extraOpAlles(s).filter(x => !isExtraLes(x));
+// ---------- afspraak telt als les (sinds 2026.12.14-1) ----------
+// Bijv. een inhaalpracticum dat niet in je lesrooster-agenda staat. Instelling lesExtra (in je sheet, dus op telefoon
+// en pc hetzelfde): JSON-lijst met id's datum|titel, dezelfde sleutel als bij Voorbereiding.
+// Zo'n afspraak telt dan als lesuur (minder zelfstudie), staat in je tijdlijn met gegaan/niet gegaan/uitgevallen
+// en ziet eruit als een les. Afspraken die de hele dag duren kunnen geen les zijn (geen begin- en eindtijd).
+const extraLesKan = () => !!(D && versieMin(D.versie, '2026.12.14-1'));
+let lesExtraCache = { tekst: null, ids: new Set() };
+function lesExtraIds(){
+  const tekst = (D && D.instellingen && D.instellingen.lesExtra) || '';
+  if (tekst !== lesExtraCache.tekst) {                  // alleen opnieuw lezen als de tekst veranderd is
+    let r = []; try { r = JSON.parse(tekst || '[]'); } catch(e) {}
+    lesExtraCache = { tekst, ids: new Set(Array.isArray(r) ? r : []) };
+  }
+  return lesExtraCache.ids;
+}
+const isExtraLes = x => !!x && !x.heleDag && lesExtraIds().has(x.datum + '|' + x.titel);
+/** Afspraak x wel (aan = true) of niet meer als les laten tellen. */
+function zetExtraLes(x, aan){
+  const grens = plus(vandaag(), -70);                  // oude id's opruimen: de app kijkt maar 8 weken terug
+  const ids = [...lesExtraIds()].filter(id => id.slice(0, 10) >= grens && id !== x.datum + '|' + x.titel);
+  if (aan) ids.push(x.datum + '|' + x.titel);
+  const oud = D.instellingen.lesExtra;
+  D.instellingen.lesExtra = JSON.stringify(ids.sort());
+  PLAN = { D: null, L: null, E: null, nu: '', w: {} };  // studieplan opnieuw uitrekenen (lesuren veranderen)
+  render(); toast(aan ? 'Telt nu als les: ' + x.titel : 'Weer een gewone afspraak: ' + x.titel);
+  api('bewaarInstelling', 'lesExtra', D.instellingen.lesExtra).then(d => { D = d; achtergrondRender(); })
+    .catch(() => { D.instellingen.lesExtra = oud; PLAN = { D: null, L: null, E: null, nu: '', w: {} }; render(); });
+}
 /**
  * Hoeveel uur van je actieve dag (⚙︎) gaat op dag s op aan afspraken uit je extra agenda's (instelling extraTelt = aan).
  * Afspraak met tijd: het deel binnen je actieve dag. Meerdaagse afspraak met tijden: eerste dag "vanaf", laatste dag "tot",
@@ -697,9 +739,12 @@ function openExtra(x){
     <div class="note">${dagKort(x.datum)} · ${x.heleDag ? 'hele dag' + (x.tijdTekst ? ' (' + esc(x.tijdTekst) + ')' : '') : x.begin + '–' + x.eind} · agenda ${esc(x.agenda)}</div>
     ${voorbBlokHtml(x, 'Voorbereiding voor deze afspraak')}
     <hr style="border:0;border-top:1px solid var(--line);margin:16px 0 4px">
+    ${extraLesKan() && !x.heleDag ? `<button class="btn sec" id="xLes">🎓 Dit is een les</button>
+    <div class="note">Bijv. een inhaalpracticum: telt dan als lesuur (dus minder zelfstudie in je studieplan) en staat in je tijdlijn met gegaan / niet gegaan / uitgevallen.</div>` : ''}
     <div class="note">Deze afspraak komt uit je Google Agenda. Wijzigen of verwijderen doe je daar; de app neemt het over als je hem opnieuw opent. Verander je de titel of datum, dan hoort de voorbereiding er niet meer bij.</div>
     <button class="btn ghost" id="xSluit">Sluiten</button>`);
   $('#xSluit').onclick = closeSheet;
+  if ($('#xLes')) $('#xLes').onclick = () => { closeSheet(); zetExtraLes(x, true); };
   voorbBlokKnoppen(x);
 }
 let extraKlik = [];
@@ -1390,7 +1435,9 @@ function renderVandaag(){
   const lo = lessenOp(dag), ds = dienstenOp(dag);
   const agenda = [];
   if (lo && lo.lessen) lo.lessen.forEach(l => agenda.push({t:l.begin, e:minuten(l).e, html:
-    `<div class="ag" ${lesData(l)} style="cursor:pointer"><span class="tijd">${l.begin}–${l.eind}</span><span class="grow">${voorbTeken(l)}${esc(l.titel)}</span></div>`}));
+    `<div class="ag" ${lesData(l)} style="cursor:pointer"><span class="tijd">${l.begin}–${l.eind}</span><span class="grow">${voorbTeken(l)}${l.extra ? '🎓 ' : ''}${esc(l.titel)}</span></div>`}));
+  if (lo && lo.uitgevallen) lo.uitgevallen.forEach(l => agenda.push({t:l.begin, e:minuten(l).e, html:
+    `<div class="ag uitgevallen" ${lesData(l)} style="cursor:pointer"><span class="tijd">${l.begin}–${l.eind}</span><span class="grow">${esc(l.titel)}</span><span class="sub">uitgevallen</span></div>`}));
   ds.forEach(x => agenda.push({t:x.begin, e:minuten(x).e, html:
     `<div class="ag werk"><span class="tijd">${x.begin}–${x.eind}</span><span class="grow">${esc(W())}${x.waar?' · '+esc(x.waar):''}</span><span class="sub">${u(nettoU(x))} u</span></div>`}));
   // extra agenda's (⚙︎): hele dag bovenaan, de rest op tijd
@@ -1680,8 +1727,16 @@ function deadlineKnoppen(){
  * Verzoeken voor dezelfde deadline gaan na elkaar, en alleen het antwoord op de laatste actie telt.
  */
 const dlRij = {}, dlLaatste = {};
+/**
+ * Op welke dag telt afvinken (sinds 2026.12.14-1)? Op Vandaag: de dag die je bekijkt, zodat je iets wat je gisteren
+ * deed maar vergat af te vinken, op gisteren kunt zetten (terug naar die dag, daar afvinken). Nooit later dan vandaag.
+ * Op andere schermen (bijv. de studie-to-do in het rooster) gewoon vandaag.
+ */
+const afvinkDag = () => view === 'vandaag' && dag < vandaag() ? dag : vandaag();
 function zetDeadlineKlaar(d, klaar){
-  const x = Object.assign({}, d, {klaar, klaarOp: klaar ? vandaag() : ''});   // klaarOp: wanneer afgevinkt (kaart Deadlines)
+  const op = klaar ? afvinkDag() : '';
+  if (op && op !== vandaag()) toast('Afgevinkt op ' + dagKort(op));
+  const x = Object.assign({}, d, {klaar, klaarOp: op});   // klaarOp: wanneer afgevinkt (kaart Deadlines)
   const nr = (dlLaatste[d.id] || 0) + 1; dlLaatste[d.id] = nr;
   D.deadlines = D.deadlines.map(y => y.id === d.id ? x : y); render();
   dlRij[d.id] = (dlRij[d.id] || Promise.resolve()).then(() => api('bewaarDeadline', x)).then(res => {
@@ -2648,7 +2703,13 @@ const soortTeken = x => { const s = soortVan(x); return s ? s.emoji : TL_TEKEN[x
 const lesstatusOnline = () => !!(D && Array.isArray(D.lesstatus));
 const extraSoortenKan = () => !!(D && versieMin(D.versie, '2026.12.06-1'));
 const lesId = (s, l) => s + '|' + l.begin + '|' + l.titel;
-const lesOvergeslagen = (s, l) => (D.lesstatus || []).some(x => x.id === lesId(s, l));
+const lesStatusKan = () => !!(D && versieMin(D.versie, '2026.12.14-1'));   // uitgevallen kan pas met de nieuwe Code.gs
+/** Status van een les op dag s: '' = gegaan (de standaard), 'niet' = niet gegaan, 'uit' = uitgevallen. */
+function lesStatus(s, l){
+  const x = (D && D.lesstatus || []).find(y => y.id === lesId(s, l));
+  return !x ? '' : x.status === 'uit' ? 'uit' : 'niet';      // oude rijen zonder status = niet gegaan
+}
+const lesOvergeslagen = (s, l) => lesStatus(s, l) === 'niet';
 /** Naam zoals hij in de tijdlijn staat. */
 function tlNaam(x){
   const n = tlNaamZonderSub(x);
@@ -2672,8 +2733,9 @@ function tijdlijnOp(s, metLessen = true){
                             min: Math.round(blokUren(b) * 60), blok: true }));
   if (metLessen && lesstatusOnline()) {
     const lo = lessenOp(s);
-    if (lo && lo.lessen) lo.lessen.forEach(l => uit.push({ begin: uuMm(l.begin), eind: uuMm(l.eind), soort: 'les', naam: l.titel,
-      min: Math.round(blokUren(l) * 60), les: l, over: lesOvergeslagen(s, l) }));
+    if (lo && lo.lessen) lo.lessen.concat(lo.uitgevallen || []).forEach(l => { const st = lesStatus(s, l);
+      uit.push({ begin: uuMm(l.begin), eind: uuMm(l.eind), soort: 'les', naam: l.titel,
+        min: Math.round(blokUren(l) * 60), les: l, over: st === 'niet', uit: st === 'uit' }); });
   }
   return uit.sort((p, q) => mins(p.begin) - mins(q.begin));       // op minuten: werkt ook als er ooit weer "7:50" doorheen glipt
 }
@@ -2693,18 +2755,19 @@ function gamenNaStudie(tl){
  * Lessen waar je wel heen ging staan er niet in (dat zou elke dag hetzelfde rijtje zijn); overgeslagen lessen wel.
  */
 function tijdlijnTekst(ma){
-  const nu = vandaag(), regels = [], gameDagen = [], eerstGamen = [], over = [];
+  const nu = vandaag(), regels = [], gameDagen = [], eerstGamen = [], over = [], uitg = [];
   for (let k = 0; k < 7; k++) {
     const s = plus(ma, k); if (s > nu) break;
-    const tl = tijdlijnOp(s).filter(x => x.soort !== 'les' || x.over); if (!tl.length) continue;
+    const tl = tijdlijnOp(s).filter(x => x.soort !== 'les' || x.over || x.uit); if (!tl.length) continue;
     regels.push(`- ${dagKort(s)}: ` + tl.map(x => x.soort === 'les'
-        ? `${x.begin}–${x.eind} ${TL_TEKEN.les} les ${x.naam} OVERGESLAGEN`
+        ? `${x.begin}–${x.eind} ${TL_TEKEN.les} les ${x.naam} ${x.uit ? 'UITGEVALLEN' : 'OVERGESLAGEN'}`
         // eigen categorie: alleen de naam ("🚿 Douchen"); "anders" is een opslagdetail (sinds 2026.12.11-5)
         : `${x.begin}–${x.eind} ${soortTeken(x)} ${x.soort === 'anders' && x.naam ? x.naam : x.soort + (x.naam && x.naam !== x.soort ? ' ' + x.naam : '')}${x.sub ? ' · ' + x.sub : ''}`
           + ` (${uMin(x.min / 60)}${x.blok ? ', blok' : ''}${TELT_MEE.includes(x.soort) ? '' : ', telt niet mee'})`).join(' · '));
     const g = gamenNaStudie(tl);
     if (g !== null) { gameDagen.push(s); if (!g) eerstGamen.push(s); }
-    tl.filter(x => x.soort === 'les').forEach(x => {
+    tl.filter(x => x.soort === 'les' && x.uit).forEach(x => uitg.push(`${dagKort(s)} ${x.naam}`));
+    tl.filter(x => x.soort === 'les' && x.over).forEach(x => {
       const ipv = inPlaatsVan(tl, x);
       over.push(`${dagKort(s)} ${x.naam} → ${ipv.length ? ipv.map(y => tlNaam(y)).join(', ') : 'niets met een tijd vastgelegd'}`);
     });
@@ -2714,8 +2777,9 @@ function tijdlijnTekst(ma){
     ? `\nGamen na studie: op ${gameDagen.length - eerstGamen.length} van ${gameDagen.length} gamedagen eerst gestudeerd`
       + (eerstGamen.length ? ` (gamen eerst: ${eerstGamen.map(dagKort).join(', ')})` : '')
     : '';
-  const lessen = over.length ? `\nLessen overgeslagen: ${over.length} (wat ik in die tijd deed: ${over.join('; ')})` : '';
-  return 'Tijdlijn (timer, achteraf toegevoegd, afgevinkte blokken en overgeslagen lessen; wat je met + invult heeft geen tijd):\n'
+  const lessen = (over.length ? `\nLessen overgeslagen: ${over.length} (wat ik in die tijd deed: ${over.join('; ')})` : '')
+    + (uitg.length ? `\nLessen uitgevallen: ${uitg.length} (${uitg.join('; ')}; die tijd telde als zelfstudie)` : '');
+  return 'Tijdlijn (timer, achteraf toegevoegd, afgevinkte blokken, overgeslagen en uitgevallen lessen; wat je met + invult heeft geen tijd):\n'
     + regels.join('\n') + telling + lessen;
 }
 // ---------- tijdlijn-kaart op Vandaag ----------
@@ -2726,11 +2790,11 @@ function tijdlijnKaart(s){
   if (!sessiesOnline()) return `<h2>Tijdlijn</h2><div class="card"><div class="note">Werk eerst je Code.gs bij (⚙︎ → Versie) voor de tijdlijn.</div></div>`;
   const tl = tijdlijnOp(s), g = gamenNaStudie(tl);
   const rijen = tl.map(x => {
-    const klik = x.id ? `data-sessie="${esc(x.id)}" style="cursor:pointer"` : x.les ? `data-les="${esc(x.begin + '|' + x.naam)}" style="cursor:pointer"` : '';
+    const klik = x.id ? `data-sessie="${esc(x.id)}" style="cursor:pointer"` : x.les ? `data-tlles="${esc(x.begin + '|' + x.naam)}" style="cursor:pointer"` : '';   // eigen naam: data-les is van lesKnoppen (rooster/Agenda)
     if (x.soort === 'les') return `<div class="row line" ${klik}>
       <div class="sub" style="min-width:92px">${x.begin}–${x.eind}</div>
-      <div class="grow sub" ${x.over ? 'style="text-decoration:line-through"' : ''}>${TL_TEKEN.les} ${esc(x.naam)}</div>
-      <div class="sub">${x.over ? '<b>niet gegaan</b>' : 'les'}</div></div>`;
+      <div class="grow sub" ${x.over || x.uit ? 'style="text-decoration:line-through"' : ''}>${TL_TEKEN.les} ${esc(x.naam)}</div>
+      <div class="sub">${x.over ? '<b>niet gegaan</b>' : x.uit ? '<b>uitgevallen</b>' : 'les'}</div></div>`;
     return `<div class="row line" ${klik}>
       <div class="sub" style="min-width:92px">${x.begin}–${x.eind}</div>
       <div class="grow">${soortTeken(x)} ${esc(tlNaam(x))}</div>
@@ -2745,35 +2809,36 @@ function tijdlijnKaart(s){
     ${rijen || `<div class="empty">Nog niets met een tijd${s === vandaag() ? ' vandaag' : ' op deze dag'}.</div>`}
     ${oordeel}${over}
     ${sessieToevoegenKan() ? '<button class="btn ghost small" id="tlNieuw" style="margin-top:6px">+ Achteraf toevoegen</button>' : ''}
-    <div class="note">Timer, afgevinkte blokken${lesstatusOnline() ? ' en lessen (tik op een les als je niet ging)' : ''}. Wat je met + bij Invullen erbij zet heeft geen tijd: vergeten te timen? Voeg het achteraf toe.</div>
+    <div class="note">Timer, afgevinkte blokken${lesstatusOnline() ? ' en lessen (tik op een les: gegaan, niet gegaan' + (lesStatusKan() ? ' of uitgevallen' : '') + ')' : ''}. Wat je met + bij Invullen erbij zet heeft geen tijd: vergeten te timen? Voeg het achteraf toe.</div>
   </div>`;
 }
 function tijdlijnKnoppen(s){
   if ($('#tlNieuw')) $('#tlNieuw').onclick = () => openSessie(s);
   document.querySelectorAll('[data-sessie]').forEach(el => el.onclick = () => {
     const x = (D.sessies || []).find(y => y.id === el.dataset.sessie); if (x) sessieVenster(x); });
-  document.querySelectorAll('[data-les]').forEach(el => el.onclick = () => {
-    const lo = lessenOp(s), l = lo && lo.lessen && lo.lessen.find(y => y.begin + '|' + y.titel === el.dataset.les);
-    if (l) lesVenster(s, l); });
+  // eigen attribuut data-tlles (sinds 2026.12.14-1): met data-les overschreef lesKnoppen() deze klik, en dan gebeurde er niets
+  document.querySelectorAll('[data-tlles]').forEach(el => el.onclick = () => {
+    const lo = lessenOp(s), l = lo && lo.lessen && lo.lessen.concat(lo.uitgevallen || []).find(y => uuMm(y.begin) + '|' + y.titel === el.dataset.tlles);
+    if (l) openLes(l); });
 }
-/** Een les op "niet gegaan" zetten, of weer terug op "gegaan" (de standaard). */
-function lesVenster(s, l){
-  const over = lesOvergeslagen(s, l);
-  sheet(`<h3>${TL_TEKEN.les} ${esc(l.titel)}</h3>
-    <div class="sub">${dagKort(s)} · ${l.begin}–${l.eind}${l.waar ? ' · ' + esc(l.waar) : ''}</div>
-    <div style="height:12px"></div>
-    <button class="btn ${over ? '' : 'danger'}" id="lOk">${over ? 'Toch gegaan' : 'Niet gegaan'}</button>
-    <button class="btn ghost" id="lAnn">Sluiten</button>
-    <div class="note">${over ? 'Staat nu op niet gegaan.' : 'Een les telt als gegaan, tenzij je hem hier op niet gegaan zet.'} In de tijdlijn en je weekoverzicht zie je dan wat je in die tijd wél deed.</div>`);
-  $('#lAnn').onclick = closeSheet;
-  $('#lOk').onclick = async () => {
-    const k = $('#lOk'); k.disabled = true; k.textContent = 'Opslaan…';
-    try {
-      if (viesDag()) await nuOpslaan();      // niet-opgeslagen Invullen eerst, net als bij de sessies
-      D = await api('zetLesOvergeslagen', { datum: s, begin: l.begin, les: l.titel }, !over);
-      closeSheet(); if (!viesDag()) laadInv(); render(); toast(over ? 'Op gegaan gezet' : 'Op niet gegaan gezet');
-    } catch(e) { k.disabled = false; k.textContent = over ? 'Toch gegaan' : 'Niet gegaan'; }
-  };
+/**
+ * Status van een les zetten: '' = gegaan, 'niet' = niet gegaan, 'uit' = uitgevallen (sinds 2026.12.14-1).
+ * Het scherm verandert meteen; de server krijgt het daarna (bij een fout gaat het terug).
+ * Met een oude Code.gs kan alleen gegaan / niet gegaan.
+ */
+async function zetLesStatus(l, status){
+  const s = l.datum, id = lesId(s, l), oud = D.lesstatus;
+  D.lesstatus = (oud || []).filter(x => x.id !== id).concat(status ? [{ id, datum: s, begin: l.begin, les: l.titel, status }] : []);
+  PLAN = { D: null, L: null, E: null, nu: '', w: {} };  // studieplan opnieuw uitrekenen (uitgevallen = geen lesuur)
+  render();
+  toast(status === 'uit' ? 'Uitgevallen: die tijd telt nu als zelfstudie' : status === 'niet' ? 'Op niet gegaan gezet' : 'Op gegaan gezet');
+  try {
+    if (viesDag()) await nuOpslaan();      // niet-opgeslagen Invullen eerst, net als bij de sessies
+    const l2 = { datum: s, begin: l.begin, les: l.titel };
+    D = lesStatusKan() ? await api('zetLesStatus', l2, status) : await api('zetLesOvergeslagen', l2, status === 'niet');
+    PLAN = { D: null, L: null, E: null, nu: '', w: {} };
+    if (!viesDag()) laadInv(); achtergrondRender();
+  } catch(e) { D.lesstatus = oud; PLAN = { D: null, L: null, E: null, nu: '', w: {} }; render(); }
 }
 const wijzigKan = () => !!(D && versieMin(D.versie, '2026.12.11-1'));
 /** Een sessie bekijken, aanpassen of verwijderen (telde hij mee, dan gaat die tijd er ook af). */
@@ -4195,7 +4260,7 @@ const voorbVan = l => voorbKlaarOnline() ? D.voorbereiding.find(v => v.id === vo
 const voorbTeken = l => { const v = voorbVan(l); return !v ? '' : v.klaar ? '✅ ' : '📝 '; };
 /** De les uit je lesrooster-agenda bij een voorbereiding, anders de afspraak uit een extra agenda, anders null. */
 const voorbItem = v => (LESSEN && LESSEN.lessen || []).find(x => x.datum === v.datum && x.titel === v.les)
-  || extraOp(v.datum).find(x => x.titel === v.les) || null;
+  || extraOpAlles(v.datum).find(x => x.titel === v.les) || null;
 /** Venster van de les of afspraak bij een voorbereiding openen; niet (meer) opgehaald = een kale les zonder tijden. */
 function openVoorb(v){
   const x = voorbItem(v);
@@ -4214,7 +4279,7 @@ function bewaarVoorb(l, wat, klaar){
   wat = String(wat || '').trim();
   // klaarOp (sinds 2026.12.03-6): wanneer afgevinkt; blijft staan als je de tekst van iets wat al klaar was aanpast
   const vorig = oud.find(v => v.id === id);
-  const klaarOp = klaar ? (vorig && vorig.klaar && vorig.klaarOp ? vorig.klaarOp : vandaag()) : '';
+  const klaarOp = klaar ? (vorig && vorig.klaar && vorig.klaarOp ? vorig.klaarOp : afvinkDag()) : '';   // afvinkDag: zie zetDeadlineKlaar
   D.voorbereiding = oud.filter(v => v.id !== id).concat(wat ? [{ id, datum: l.datum, les: l.titel, wat, klaar: !!klaar, klaarOp }] : []);
   PLAN = { D: null, L: null, E: null, nu: '', w: {} };   // studieplan opnieuw uitrekenen ("lessen bij" kan veranderen)
   render();
@@ -4406,10 +4471,19 @@ function openLes(l){
   if (!roosterKlaar()) return toast('Werk eerst je Code.gs bij (⚙︎ → Versie)');
   const wd = dt(l.datum).getDay();
   const zelfde = (LESSEN && LESSEN.lessen || []).filter(x => x.datum === l.datum && !(x.titel === l.titel && x.begin === l.begin && x.eind === l.eind && (x.waar || '') === (l.waar || '')) && mins(x.begin) < mins(l.eind) && mins(x.eind) > mins(l.begin));
-  sheet(`<h3>${esc(l.titel)}</h3>
-    <div class="note">${dagKort(l.datum)}${l.begin ? ' · ' + l.begin + '–' + l.eind : ''}</div>
+  // gegaan / niet gegaan / uitgevallen (sinds 2026.12.14-1 ook hier, eerst alleen via de tijdlijn)
+  const st = lesStatus(l.datum, l), kanUit = lesStatusKan();
+  const statusHtml = l.begin && lesstatusOnline() ? `<label class="f">Deze les</label>
+    <div class="seg" id="lStatus"><button data-ls="" class="${st === '' ? 'on' : ''}">Gegaan</button><button data-ls="niet" class="${st === 'niet' ? 'on' : ''}">Niet gegaan</button>${kanUit ? `<button data-ls="uit" class="${st === 'uit' ? 'on' : ''}">Uitgevallen</button>` : ''}</div>
+    <div class="note">${kanUit ? 'Uitgevallen = die tijd is vrij: telt niet als lesuur, dus je studieplan geeft je meer zelfstudie. ' : ''}Niet gegaan = je sloeg hem over: in je tijdlijn en weekoverzicht zie je wat je in die tijd wél deed.</div>` : '';
+  sheet(`<h3>${l.extra ? '🎓 ' : ''}${esc(l.titel)}</h3>
+    <div class="note">${dagKort(l.datum)}${l.begin ? ' · ' + l.begin + '–' + l.eind : ''}${l.extra ? ' · agenda ' + esc(l.extra.agenda) + ', telt als les' : ''}</div>
+    ${statusHtml}
     ${voorbBlokHtml(l, 'Voorbereiding voor deze les')}
-    ${l.begin ? `<hr style="border:0;border-top:1px solid var(--line);margin:16px 0 4px">
+    ${l.extra ? `<hr style="border:0;border-top:1px solid var(--line);margin:16px 0 4px">
+    <div class="note">Deze afspraak komt uit je Google Agenda en telt als les (lesuur, tijdlijn). Verander je de titel of datum, dan is hij weer een gewone afspraak.</div>
+    <button class="btn sec" id="lGeenLes">Toch geen les (weer gewone afspraak)</button>`
+    : l.begin ? `<hr style="border:0;border-top:1px solid var(--line);margin:16px 0 4px">
     ${zelfde.length ? `<div class="infobox">Tegelijk: ${zelfde.map(x => esc(x.titel) + ' ' + x.begin + '–' + x.eind).join(', ')}</div>` : ''}
     <div class="note">Lessen met dezelfde naam die tegelijk zijn (andere groep, met/zonder verlenging) voegt de app al samen: je ziet alleen de langste.</div>
     <label class="f">Toch niet jouw les? Verbergen:</label>
@@ -4420,6 +4494,11 @@ function openLes(l){
     <button class="btn ghost" id="lAnn">Annuleren</button>`);
   $('#lAnn').onclick = closeSheet;
   voorbBlokKnoppen(l);
+  document.querySelectorAll('#lStatus button').forEach(b => b.onclick = () => {
+    if (b.dataset.ls === st) return closeSheet();
+    closeSheet(); zetLesStatus(l, b.dataset.ls);
+  });
+  if ($('#lGeenLes')) $('#lGeenLes').onclick = () => { closeSheet(); zetExtraLes(l.extra, false); };
   document.querySelectorAll('.sheet [data-v]').forEach(b => b.onclick = () => {
     const r = b.dataset.v === 'een' ? { t: l.titel, d: l.datum, b: l.begin, e: l.eind }
             : b.dataset.v === 'week' ? { t: l.titel, w: wd, b: l.begin, e: l.eind } : { t: l.titel };
@@ -4608,7 +4687,8 @@ const blokNaam = b => b.wat || (b.soort === 'studie' ? (b.vak || 'Studie') : BLO
 /** Alles met een tijd op dag s: lessen, diensten en blokken. */
 function roosterItems(s){
   const uit = [], lo = lessenOp(s);
-  if (lo && lo.lessen) lo.lessen.forEach(l => uit.push(Object.assign(minuten(l), { soort: 'les', titel: voorbTeken(l) + l.titel, tijd: l.begin + '–' + l.eind, les: l })));
+  if (lo && lo.lessen) lo.lessen.forEach(l => uit.push(Object.assign(minuten(l), { soort: 'les', titel: voorbTeken(l) + (l.extra ? '🎓 ' : '') + l.titel, tijd: l.begin + '–' + l.eind, les: l })));
+  if (lo && lo.uitgevallen) lo.uitgevallen.forEach(l => uit.push(Object.assign(minuten(l), { soort: 'les', titel: l.titel, sub: 'uitgevallen', tijd: l.begin + '–' + l.eind, les: l, uit: true })));
   extraOp(s).filter(x => !x.heleDag).forEach(x => uit.push(Object.assign(minuten(x), { soort: 'extra', titel: voorbTeken(x) + x.titel, tijd: x.begin + '–' + x.eind, extra: x, stijl: extraKleurStijl(x) })));
   dienstenOp(s).forEach(x => uit.push(Object.assign(minuten(x), { soort: 'werk', titel: W() + (x.waar ? ' · ' + x.waar : ''),
     tijd: x.begin + '–' + x.eind, dienst: x.id })));
@@ -4744,7 +4824,7 @@ function weekRooster(ma){
 function itemHtml(x, start){
   const top = (x.b - start) / 30 * SLOT, h = Math.max(SLOT - 4, (x.e - x.b) / 30 * SLOT - 2);
   const data = x.blok ? `data-blok="${x.blok}"` : x.dienst ? `data-dienst="${x.dienst}"` : x.les ? lesData(x.les) : x.extra ? extraData(x.extra) : '';
-  return `<div class="blok ${x.soort} ${x.klaar ? 'klaar' : ''}" ${data} title="${esc(x.tijd + ' ' + x.titel)}"
+  return `<div class="blok ${x.soort} ${x.klaar ? 'klaar' : ''} ${x.uit ? 'uit' : ''}" ${data} title="${esc(x.tijd + ' ' + x.titel)}"
     style="top:${top}px;height:${h}px;left:calc(${x.l / x.n * 100}% + 2px);width:calc(${100 / x.n}% - 4px);${x.stijl || ''}">
     <div class="bt">${x.klaar ? '✓ ' : ''}${esc(x.titel)}</div>${h > SLOT ? `<div class="bs">${esc(x.tijd)}${x.sub ? ' · ' + esc(x.sub) : ''}</div>` : ''}</div>`;
 }
@@ -4755,7 +4835,7 @@ function dagRooster(s){
   return `<div class="card">${items.map(x => x.blok
     ? `<div class="ag blokrij ${x.soort} ${x.klaar ? 'klaar' : ''}"><button class="vink" data-bvink="${x.blok}" aria-label="afvinken">${x.klaar ? '✓' : ''}</button>
         <span class="tijd">${x.tijd}</span><span class="grow" data-blok="${x.blok}" style="cursor:pointer"><span class="bolletje ${x.soort}"></span>${esc(x.titel)}${x.sub ? ` <span class="sub">${esc(x.sub)}</span>` : ''}</span></div>`
-    : `<div class="ag ${x.soort === 'werk' ? 'werk' : ''}" ${x.dienst ? `data-dienst="${x.dienst}"` : x.les ? lesData(x.les) : x.extra ? extraData(x.extra) : ''} style="cursor:pointer"><span class="vink-plek">${x.extra ? `<span class="bolletje extra"${extraBolStijl(x.extra)}></span>` : ''}</span>
+    : `<div class="ag ${x.soort === 'werk' ? 'werk' : ''} ${x.uit ? 'uitgevallen' : ''}" ${x.dienst ? `data-dienst="${x.dienst}"` : x.les ? lesData(x.les) : x.extra ? extraData(x.extra) : ''} style="cursor:pointer"><span class="vink-plek">${x.extra ? `<span class="bolletje extra"${extraBolStijl(x.extra)}></span>` : ''}</span>
         <span class="tijd">${x.tijd}</span><span class="grow">${esc(x.titel)}${x.sub ? ` <span class="sub">${esc(x.sub)}</span>` : ''}</span></div>`).join('')}</div>`;
 }
 
