@@ -388,7 +388,7 @@
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
 // Verhoog bij elke wijziging (jjjj.mm.dd, eventueel met -2, -3 als er op één dag meer updates zijn).
-const APP_VERSIE = '2026.12.15-3';
+const APP_VERSIE = '2026.12.15-4';
 const SERVER_MIN = '2026.11.30-1';    // deze app verwacht minstens deze Code.gs-versie (rooster, lessen verbergen, extra agenda, gat tussen lessen, reistijd, taken na vaste tijd, basisweek, voorbereiding per les)
 
 // ================= data & helpers =================
@@ -616,9 +616,10 @@ function lessenWeek(ma){
   const duur = l => minuten(l).e - minuten(l).b;
   const alle = lijst.filter((l, i) => !lijst.some((x, j) => j !== i && x.datum === l.datum && x.titel === l.titel
     && minuten(x).b < minuten(l).e && minuten(x).e > minuten(l).b && (duur(x) > duur(l) || (duur(x) === duur(l) && j < i))));
-  // Uitgevallen lessen (sinds 2026.12.14-1) apart: die tijd is vrij, dus ze tellen nergens mee (lesuren, vrije tijd,
-  // reistijd, dienstchecker). Ze worden alleen getoond (rooster, Agenda, tijdlijn), doorgestreept.
-  const uit = alle.filter(l => lesStatus(l.datum, l) === 'uit');
+  // Uitgevallen (sinds 2026.12.14-1) en niet gegaan (sinds 2026.12.15-4, keuze Bob) apart: die tijd is vrij, dus ze
+  // tellen nergens mee (lesuren, vrije tijd, reistijd, dienstchecker). Ze worden alleen getoond (rooster, Agenda,
+  // tijdlijn), doorgestreept met 'uitgevallen' of 'niet gegaan'. De lijst heet nog uitgevallen (= telt niet mee).
+  const uit = alle.filter(l => ['uit', 'niet'].includes(lesStatus(l.datum, l)));
   return { lessen: alle.filter(l => !uit.includes(l)), uitgevallen: uit };
 }
 /** Lessen op dag s: { lessen, uitgevallen, buiten }. lessen = wat meetelt; uitgevallen = alleen om te tonen. */
@@ -853,9 +854,8 @@ function weekendGewicht(){
 function lesUren(s){
   const l = lessenOp(s);
   if (!l || l.fout || l.buiten) return { uren: 0, onbekend: true };
-  // Niet gegaan telt voor je studieplan net als uitgevallen (sinds 2026.12.15-2, keuze Bob): die tijd was vrij,
-  // dus geen lesuur en meer zelfstudie. Overslaan kost zo studietijd. In rooster/Agenda/tijdlijn blijft hij gewoon staan.
-  return { uren: lesBezet(l.lessen.filter(x => lesStatus(s, x) !== 'niet')) / 60, onbekend: false };
+  // Niet gegaan en uitgevallen zitten niet in l.lessen (zie lessenWeek): die tijd was vrij, dus meer zelfstudie.
+  return { uren: lesBezet(l.lessen) / 60, onbekend: false };
 }
 /** Minuten bezet door lessen: de lessen zelf (overlap één keer geteld) plus korte gaten ertussen.
  *  Een gat van hoogstens lesGat minuten (⚙︎ → Studietijd, standaard 30) is geen echte studietijd: lokaal wisselen, koffie. */
@@ -1478,7 +1478,7 @@ function renderVandaag(){
   if (lo && lo.lessen) lo.lessen.forEach(l => agenda.push({t:l.begin, e:minuten(l).e, html:
     `<div class="ag" ${lesData(l)} style="cursor:pointer"><span class="tijd">${l.begin}–${l.eind}</span><span class="grow">${voorbTeken(l)}${l.extra ? '🎓 ' : ''}${esc(l.titel)}</span></div>`}));
   if (lo && lo.uitgevallen) lo.uitgevallen.forEach(l => agenda.push({t:l.begin, e:minuten(l).e, html:
-    `<div class="ag uitgevallen" ${lesData(l)} style="cursor:pointer"><span class="tijd">${l.begin}–${l.eind}</span><span class="grow">${esc(l.titel)}</span><span class="sub">uitgevallen</span></div>`}));
+    `<div class="ag uitgevallen" ${lesData(l)} style="cursor:pointer"><span class="tijd">${l.begin}–${l.eind}</span><span class="grow">${esc(l.titel)}</span><span class="sub">${lesStatus(l.datum, l) === 'niet' ? 'niet gegaan' : 'uitgevallen'}</span></div>`}));
   ds.forEach(x => agenda.push({t:x.begin, e:minuten(x).e, html:
     `<div class="ag werk"><span class="tijd">${x.begin}–${x.eind}</span><span class="grow">${esc(W())}${x.waar?' · '+esc(x.waar):''}</span><span class="sub">${u(nettoU(x))} u</span></div>`}));
   // extra agenda's (⚙︎): hele dag bovenaan, de rest op tijd
@@ -4814,7 +4814,7 @@ const blokNaam = b => b.wat || (b.soort === 'studie' ? (b.vak || 'Studie') : BLO
 function roosterItems(s){
   const uit = [], lo = lessenOp(s);
   if (lo && lo.lessen) lo.lessen.forEach(l => uit.push(Object.assign(minuten(l), { soort: 'les', titel: voorbTeken(l) + (l.extra ? '🎓 ' : '') + l.titel, tijd: l.begin + '–' + l.eind, les: l })));
-  if (lo && lo.uitgevallen) lo.uitgevallen.forEach(l => uit.push(Object.assign(minuten(l), { soort: 'les', titel: l.titel, sub: 'uitgevallen', tijd: l.begin + '–' + l.eind, les: l, uit: true })));
+  if (lo && lo.uitgevallen) lo.uitgevallen.forEach(l => uit.push(Object.assign(minuten(l), { soort: 'les', titel: l.titel, sub: lesStatus(l.datum, l) === 'niet' ? 'niet gegaan' : 'uitgevallen', tijd: l.begin + '–' + l.eind, les: l, uit: true })));
   extraOp(s).filter(x => !x.heleDag).forEach(x => uit.push(Object.assign(minuten(x), { soort: 'extra', titel: voorbTeken(x) + x.titel, tijd: x.begin + '–' + x.eind, extra: x, stijl: extraKleurStijl(x) })));
   dienstenOp(s).forEach(x => uit.push(Object.assign(minuten(x), { soort: 'werk', titel: W() + (x.waar ? ' · ' + x.waar : ''),
     tijd: x.begin + '–' + x.eind, dienst: x.id })));
