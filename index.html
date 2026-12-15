@@ -388,7 +388,7 @@
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
 // Verhoog bij elke wijziging (jjjj.mm.dd, eventueel met -2, -3 als er op één dag meer updates zijn).
-const APP_VERSIE = '2026.12.14-2';
+const APP_VERSIE = '2026.12.15-1';
 const SERVER_MIN = '2026.11.30-1';    // deze app verwacht minstens deze Code.gs-versie (rooster, lessen verbergen, extra agenda, gat tussen lessen, reistijd, taken na vaste tijd, basisweek, voorbereiding per les)
 
 // ================= data & helpers =================
@@ -488,7 +488,10 @@ function roep(fn, args, cfg){
 const METING_KEY = 'planner-metingen';
 function bewaarMeting(fn, ms, m){
   const nu = new Date(), tt = n => String(n).padStart(2, '0');
-  const lijst = (opslag.get(METING_KEY) || []).concat([{ tijd: tt(nu.getHours()) + ':' + tt(nu.getMinutes()) + ':' + tt(nu.getSeconds()),
+  // met dag en datum (sinds 2026.12.15-1), bijv. "di 15-12 11:13:54"; oudere metingen hebben alleen de tijd
+  const wd = ['zo', 'ma', 'di', 'wo', 'do', 'vr', 'za'][nu.getDay()];
+  const lijst = (opslag.get(METING_KEY) || []).concat([{ tijd: wd + ' ' + tt(nu.getDate()) + '-' + tt(nu.getMonth() + 1) + ' '
+    + tt(nu.getHours()) + ':' + tt(nu.getMinutes()) + ':' + tt(nu.getSeconds()),
     fn, app: Math.round(ms), server: m && m.totaal, delen: m ? Object.keys(m).filter(k => k !== 'totaal').map(k => k + ' ' + m[k]).join(', ') : '' }]);
   opslag.set(METING_KEY, lijst.slice(-30));
 }
@@ -506,10 +509,13 @@ const isNetwerkFout = e => /Failed to fetch|NetworkError|Load failed|network/i.t
 function lokaal(fn, a){             // laat de wijziging meteen zien, ook zonder verbinding
   const d = JSON.parse(JSON.stringify(D));
   if (fn === 'bewaarDag') {
+    // net als de server: alleen de veranderde velden (a.velden) overnemen, de rest van de dag laten staan
+    const oud = d.dagen.find(x => x.datum === a.datum) || {};
+    const w = k => !a.velden || a.velden.includes(k) ? a[k] : oud[k];
+    const r = {datum:a.datum, gamen:Number(w('gamen'))||0, sport:!!w('sport'), notitie:w('notitie')||'', coderen:Number(w('coderen'))||0,
+               slaap:Number(w('slaap'))||0, bedtijd:w('bedtijd')||'', opstaan:w('opstaan')||''};
     d.dagen = d.dagen.filter(x => x.datum !== a.datum);
-    if (Number(a.gamen) || a.sport || a.notitie || Number(a.coderen) || Number(a.slaap) || a.bedtijd || a.opstaan)
-      d.dagen.push({datum:a.datum, gamen:Number(a.gamen)||0, sport:!!a.sport, notitie:a.notitie||'', coderen:Number(a.coderen)||0,
-                    slaap:Number(a.slaap)||0, bedtijd:a.bedtijd||'', opstaan:a.opstaan||''});
+    if (r.gamen || r.sport || r.notitie || r.coderen || r.slaap || r.bedtijd || r.opstaan) d.dagen.push(r);
     const vakken = Object.keys(a.studie || {});
     d.studie = d.studie.filter(x => !(x.datum === a.datum && vakken.includes(x.vak)));
     vakken.forEach(v => { if (Number(a.studie[v]) > 0) d.studie.push({id:a.datum+'|'+v, datum:a.datum, vak:v, uren:Number(a.studie[v])}); });
@@ -1404,8 +1410,29 @@ function laadInv(){ inv = opgeslagenInv(dag); invBasis = JSON.stringify(inv); to
 const viesDag = () => !!(D && inv && JSON.stringify(inv) !== invBasis);
 /** Nieuwe gegevens binnen (bijv. van je andere apparaat)? Alleen overnemen als je niets aan het veranderen bent. */
 function verversInv(){ if (inv && !viesDag() && !bezig()) laadInv(); }
-const dagPayload = () => ({datum:inv.dag, studie:inv.studie, gamen:inv.gamen, sport:inv.sport, notitie:inv.notitie,
-                           coderen:inv.coderen, slaap:inv.slaap, bedtijd:inv.bedtijd, opstaan:inv.opstaan});
+/**
+ * Wat heb je veranderd ten opzichte van basis (de stand toen je begon, als object of JSON-tekst)?
+ * Geeft { velden, vakken }. "'s Nachts wakker" wordt niet apart bewaard maar zit in slaap, dus telt als slaap.
+ * Geen bruikbare basis (andere dag)? Dan alles, zoals vroeger.
+ */
+const DAG_VELDEN = ['gamen', 'sport', 'notitie', 'coderen', 'slaap', 'bedtijd', 'opstaan'];
+function dagVerschil(nieuw, basis){
+  let b = basis;
+  if (typeof b === 'string') { try { b = b ? JSON.parse(b) : null; } catch(e) { b = null; } }
+  if (!b || b.dag !== nieuw.dag) return { velden: DAG_VELDEN.slice(), vakken: Object.keys(nieuw.studie || {}) };
+  const velden = DAG_VELDEN.filter(k => JSON.stringify(nieuw[k]) !== JSON.stringify(b[k]));
+  if (nieuw.wakker !== b.wakker && !velden.includes('slaap')) velden.push('slaap');
+  const vakken = Object.keys(nieuw.studie || {}).filter(v => Number(nieuw.studie[v]) !== Number((b.studie || {})[v] || 0));
+  return { velden, vakken };
+}
+/** Wat naar de server gaat: alle waarden, plus in velden welke je veranderde (sinds 2026.12.15-1 neemt de server
+ *  alleen die over) en alleen de vakken die veranderden. Zo overschrijft een oude stand niet wat een ander apparaat opsloeg. */
+function dagPayload(){
+  const v = dagVerschil(inv, invBasis), studie = {};
+  v.vakken.forEach(k => studie[k] = inv.studie[k]);
+  return {datum:inv.dag, studie, velden:v.velden, gamen:inv.gamen, sport:inv.sport, notitie:inv.notitie,
+          coderen:inv.coderen, slaap:inv.slaap, bedtijd:inv.bedtijd, opstaan:inv.opstaan};
+}
 const vakNamen = () => Object.keys(inv.studie);
 const LOS = ['gamen', 'coderen', 'slaap'];
 /** Slaapduur uit bedtijd en opstaan (bedtijd mag vóór of na middernacht zijn). */
@@ -4172,7 +4199,8 @@ function verlaat(actie, annuleer, naFout){
   document.body.appendChild(bg);
 }
 // App sluiten of naar de achtergrond: niet-opgeslagen dag bewaren als concept (op de telefoon zie je geen waarschuwing)
-function bewaarConcept(){ if (viesDag()) opslag.set(CONCEPT_KEY, {inv}); }
+// basis erbij (sinds 2026.12.15-1): zo weten we later welke velden je op dit apparaat echt veranderde
+function bewaarConcept(){ if (viesDag()) opslag.set(CONCEPT_KEY, {inv, basis: invBasis}); }
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'hidden') return;
   bewaarConcept();                    // eerst lokaal bewaren (vangnet als de app meteen wordt afgesloten)
@@ -4205,13 +4233,26 @@ async function verversVanServer(altijd){
 window.addEventListener('focus', () => verversVanServer());
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') verversVanServer(); });
 window.addEventListener('beforeunload', e => { bewaarConcept(); if (viesDag() || viesRefl() || (sheetVies && sheetVies())) { e.preventDefault(); e.returnValue = ''; } });
-/** Bij openen: was er nog een concept? Dan terugzetten zodat je kunt opslaan of verwerpen. */
+/**
+ * Bij openen: was er nog een concept? Dan alleen terugzetten wat je op dít apparaat veranderde, bovenop de stand
+ * van de server. Vroeger ging het hele concept terug, en dan overschreef een oude stand (bijv. van de pc) wat je
+ * intussen op je telefoon had ingevuld (opgelost in 2026.12.15-1).
+ */
 function herstelConcept(){
   const c = opslag.get(CONCEPT_KEY);
-  if (!c || !c.inv || !D) return false;
-  if (!D.vakken || JSON.stringify(c.inv) === JSON.stringify(opgeslagenInv(c.inv.dag))) { opslag.weg(CONCEPT_KEY); return false; }
+  if (!c || !c.inv || !D || !D.vakken) return false;
   if (viesDag()) return false;                       // je bent al iets anders aan het invullen
-  dag = c.inv.dag; inv = c.inv; invBasis = JSON.stringify(opgeslagenInv(dag)); view = 'vandaag'; render();
+  const server = opgeslagenInv(c.inv.dag);
+  // concept van vóór 2026.12.15-1 (zonder basis): alleen lege velden aanvullen, nooit iets overschrijven
+  const v = c.basis ? dagVerschil(c.inv, c.basis)
+    : { velden: DAG_VELDEN.filter(k => c.inv[k] && !server[k]),
+        vakken: Object.keys(c.inv.studie || {}).filter(k => Number(c.inv.studie[k]) && !Number(server.studie[k])) };
+  const nieuw = JSON.parse(JSON.stringify(server));
+  v.velden.forEach(k => nieuw[k] = c.inv[k]);
+  if (v.velden.includes('slaap')) nieuw.wakker = c.inv.wakker;   // wakker hoort bij de slaap die je invulde
+  v.vakken.forEach(k => nieuw.studie[k] = c.inv.studie[k]);
+  if (JSON.stringify(nieuw) === JSON.stringify(server)) { opslag.weg(CONCEPT_KEY); return false; }   // niets nieuws
+  dag = nieuw.dag; inv = nieuw; invBasis = JSON.stringify(server); view = 'vandaag'; render();
   toast('Niet-opgeslagen wijzigingen teruggezet, worden nu opgeslagen'); planAuto(); return true;
 }
 
