@@ -388,7 +388,7 @@
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
 // Verhoog bij elke wijziging (jjjj.mm.dd, eventueel met -2, -3 als er op één dag meer updates zijn).
-const APP_VERSIE = '2026.12.15-4';
+const APP_VERSIE = '2026.12.18-2';
 const SERVER_MIN = '2026.11.30-1';    // deze app verwacht minstens deze Code.gs-versie (rooster, lessen verbergen, extra agenda, gat tussen lessen, reistijd, taken na vaste tijd, basisweek, voorbereiding per les)
 
 // ================= data & helpers =================
@@ -608,7 +608,7 @@ function lessenWeek(ma){
     return { lessen: [], buiten: true };
   const regels = D ? lesRegels() : [];
   // afspraken uit een extra agenda die als les tellen (sinds 2026.12.14-1); extra = de oorspronkelijke afspraak
-  const extraLes = (EXTRA && EXTRA.items || []).filter(x => x.datum >= ma && x.datum <= plus(ma, 6) && isExtraLes(x))
+  const extraLes = extraItems().filter(x => x.datum >= ma && x.datum <= plus(ma, 6) && isExtraLes(x))
     .map(x => ({ datum: x.datum, begin: x.begin, eind: x.eind, titel: x.titel, waar: '', uren: blokUren(x), extra: x }));
   const lijst = LESSEN.lessen.filter(l => l.datum >= ma && l.datum <= plus(ma, 6) && !lesVerborgen(l, regels)).concat(extraLes);
   // Zelfde titel op dezelfde dag en ze overlappen (andere groep, tentamen met/zonder verlenging): alleen de langste tonen.
@@ -642,7 +642,43 @@ const kleurOk = k => /^#[0-9a-f]{3,8}$/i.test(String(k || ''));
 const extraKleurStijl = x => kleurOk(x && x.kleur) ? `border-left-color:${x.kleur};background:color-mix(in srgb, ${x.kleur} 24%, var(--card));` : '';
 const extraBolStijl = x => kleurOk(x && x.kleur) ? ` style="background:${x.kleur}"` : '';
 /** Alle afspraken uit je extra agenda's op dag s, ook die als les tellen. */
-const extraOpAlles = s => (EXTRA && EXTRA.items || []).filter(x => x.datum === s);
+const extraOpAlles = s => extraItems().filter(x => x.datum === s);
+// ---------- eigen tijd bij een hele-dag-afspraak (sinds 2026.12.18-1) ----------
+// Een gedeelde agenda kun je vaak niet zelf aanpassen. Staat een borrel daar als "hele dag", dan vul je hier zelf in
+// hoe laat hij echt is. Instelling extraTijd: JSON-object { "datum|titel": "19:00-22:00" }. De app doet daarna alsof
+// de afspraak die tijd heeft (rooster, studieplan, dienstchecker, reistijd); je Google Agenda verandert niet.
+const extraTijdKan = () => !!(D && versieMin(D.versie, '2026.12.18-1'));
+let extraTijdCache = { tekst: null, tijden: {} };
+function extraTijden(){
+  const tekst = (D && D.instellingen && D.instellingen.extraTijd) || '';
+  if (tekst !== extraTijdCache.tekst) {                 // alleen opnieuw lezen als de tekst veranderd is
+    let r = {}; try { r = JSON.parse(tekst || '{}'); } catch(e) {}
+    extraTijdCache = { tekst, tijden: r && typeof r === 'object' && !Array.isArray(r) ? r : {} };
+  }
+  return extraTijdCache.tijden;
+}
+/** Hele dag zonder tijd? (Een afspraak over meerdere dagen mét tijden heeft tijdTekst.) */
+const zonderTijd = x => !!x.heleDag && x.tijdTekst === undefined;
+/** De afspraak met jouw eigen tijd erin, of gewoon zoals hij was. */
+function metEigenTijd(x){
+  if (!zonderTijd(x)) return x;
+  const m = /^(\d{2}:\d{2})-(\d{2}:\d{2})$/.exec(extraTijden()[x.datum + '|' + x.titel] || '');
+  return m ? Object.assign({}, x, { heleDag: false, begin: m[1], eind: m[2], eigenTijd: true }) : x;
+}
+/** Alle afspraken uit je extra agenda's, met je eigen tijden verwerkt. */
+const extraItems = () => (EXTRA && EXTRA.items || []).map(metEigenTijd);
+/** Eigen tijd bewaren ("19:00-22:00") of weghalen (lege tekst = weer hele dag). */
+function zetExtraTijd(x, tijd){
+  const grens = plus(vandaag(), -70), id = x.datum + '|' + x.titel, nieuw = {};   // oude opruimen, zoals bij lesExtra
+  Object.entries(extraTijden()).forEach(([k, v]) => { if (k.slice(0, 10) >= grens && k !== id) nieuw[k] = v; });
+  if (tijd) nieuw[id] = tijd;
+  const leegPlan = () => { PLAN = { D: null, L: null, E: null, nu: '', w: {} }; };
+  const oud = D.instellingen.extraTijd;
+  D.instellingen.extraTijd = JSON.stringify(nieuw);
+  leegPlan(); render(); toast(tijd ? x.titel + ': ' + tijd.replace('-', '–') : 'Weer hele dag: ' + x.titel);
+  api('bewaarInstelling', 'extraTijd', D.instellingen.extraTijd).then(d => { D = d; achtergrondRender(); })
+    .catch(() => { D.instellingen.extraTijd = oud; leegPlan(); render(); });
+}
 /** Afspraken op dag s, zonder die als les tellen: die staan bij de lessen (lessenWeek), anders tellen ze dubbel. */
 const extraOp = s => extraOpAlles(s).filter(x => !isExtraLes(x));
 // ---------- afspraak telt als les (sinds 2026.12.14-1) ----------
@@ -748,15 +784,27 @@ function extraUren(s){
 }
 function openExtra(x){
   sheet(`<h3>${esc(x.titel)}</h3>
-    <div class="note">${dagKort(x.datum)} · ${x.heleDag ? 'hele dag' + (x.tijdTekst ? ' (' + esc(x.tijdTekst) + ')' : '') : x.begin + '–' + x.eind} · agenda ${esc(x.agenda)}</div>
+    <div class="note">${dagKort(x.datum)} · ${x.heleDag ? 'hele dag' + (x.tijdTekst ? ' (' + esc(x.tijdTekst) + ')' : '') : x.begin + '–' + x.eind + (x.eigenTijd ? ' (zelf ingevuld)' : '')} · agenda ${esc(x.agenda)}</div>
     ${voorbBlokHtml(x, 'Voorbereiding voor deze afspraak')}
     <hr style="border:0;border-top:1px solid var(--line);margin:16px 0 4px">
     ${extraLesKan() && !x.heleDag ? `<button class="btn sec" id="xLes">🎓 Dit is een les</button>
     <div class="note">Bijv. een inhaalpracticum: telt dan als lesuur (dus minder zelfstudie in je studieplan) en staat in je tijdlijn met gegaan / niet gegaan / uitgevallen.</div>` : ''}
+    ${extraTijdKan() && (zonderTijd(x) || x.eigenTijd) ? `<label class="f">Hoe laat is dit echt?</label>
+    <div class="row"><div class="grow"><input type="time" id="xVan" value="${x.eigenTijd ? x.begin : ''}"></div>
+      <div class="grow"><input type="time" id="xTot" value="${x.eigenTijd ? x.eind : ''}"></div>
+      <button class="btn sec small" id="xTijd">Bewaren</button></div>
+    ${x.eigenTijd ? '<button class="btn ghost small" id="xTijdWeg">Weer hele dag</button>' : ''}
+    <div class="note">In de agenda staat dit als hele dag. Vul je een tijd in, dan rekent de app daarmee (rooster, studieplan, dienstchecker). Je Google Agenda verandert niet.</div>` : ''}
     <div class="note">Deze afspraak komt uit je Google Agenda. Wijzigen of verwijderen doe je daar; de app neemt het over als je hem opnieuw opent. Verander je de titel of datum, dan hoort de voorbereiding er niet meer bij.</div>
     <button class="btn ghost" id="xSluit">Sluiten</button>`);
   $('#xSluit').onclick = closeSheet;
   if ($('#xLes')) $('#xLes').onclick = () => { closeSheet(); zetExtraLes(x, true); };
+  if ($('#xTijd')) $('#xTijd').onclick = () => {
+    const a = $('#xVan').value, b = $('#xTot').value;
+    if (!/^\d{2}:\d{2}$/.test(a) || !/^\d{2}:\d{2}$/.test(b) || a === b) { toast('Vul een begin- en eindtijd in'); return; }
+    closeSheet(); zetExtraTijd(x, a + '-' + b);
+  };
+  if ($('#xTijdWeg')) $('#xTijdWeg').onclick = () => { closeSheet(); zetExtraTijd(x, ''); };
   voorbBlokKnoppen(x);
 }
 let extraKlik = [];
@@ -2197,6 +2245,8 @@ function dienstCheck(c){
   else lo.lessen.forEach(l => { const m = minuten(l); lesU += (m.e - m.b) / 60; if (overlapt(bezet, m)) botst.push(`les ${l.titel} ${tijdTxt(m)}`); });
   reisOp(s).forEach(r => { if (overlapt(ds, r)) botst.push(`reistijd ${r.titel} ${tijdTxt(r)}`); });
   extraOp(s).forEach(x => {
+    // hele dag zonder tijd (bijv. een herinnering) telt nergens mee, dus hier ook alleen "let op" (sinds 2026.12.18-1)
+    if (zonderTijd(x)) { licht.push(`hele dag, geen tijd bekend: ${x.titel}`); return; }
     if (x.heleDag) { (extraTeltMee(x.agenda) ? zwaar : licht).push(`hele dag: ${x.titel}`); return; }
     const m = minuten(x); if (!overlapt(bezet, m)) return;
     (extraTeltMee(x.agenda) ? botst : licht).push(`${x.titel} ${tijdTxt(m)}`);
@@ -4051,6 +4101,43 @@ function lijn(id, o){
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.titel)}">${svg}</svg><div class="tip"></div>
     ${tabel(['', o.eenheid || ''], o.labels.map((l,i) => [esc(l), o.waarden[i]==null?'–':(o.tipFmt ? o.tipFmt(o.waarden[i]) : o.fmt ? o.fmt(o.waarden[i]) : u(o.waarden[i]))]))}</div>`;
 }
+/**
+ * Slaap: per nacht een balk van bedtijd tot opstaan (sinds 2026.12.18-1). De tijd loopt naar beneden, zoals in het rooster.
+ * o.nachten: [{ bed, op, slaap, wakker }] met bed/op in uren (24 = middernacht, 31,5 = 07:30) en wakker in uren, of null.
+ * Wakker: alleen hoelang is bekend, niet wanneer; daarom staat dat stuk altijd aan het eind van de balk (sinds 2026.12.18-2).
+ * Zo is het blauwe deel precies zo lang als je slaap. Het slaapdoel staat in de lijngrafiek 'Slaap per nacht'.
+ */
+function nachten(id, o){
+  const W = 340, H = 220, L = 38, R = 6, T = 10, B = 22, pw = W-L-R, ph = H-T-B, n = o.labels.length;
+  const vals = o.nachten.flatMap(z => [z.bed, z.op]).filter(v => v != null);
+  let lo = Math.floor(Math.min(...vals)), hi = Math.ceil(Math.max(...vals));
+  const stap = hi - lo > 12 ? 3 : 2;
+  lo = Math.floor(lo / stap) * stap; hi = Math.max(lo + stap, Math.ceil(hi / stap) * stap);
+  const y = v => T + (v-lo)/(hi-lo)*ph, slot = pw/n, bw = Math.min(26, slot*0.6);
+  let svg = '';
+  for (let v = lo; v <= hi; v += stap) svg += `<line class="grid" x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}"/><text class="ax" x="${L-5}" y="${y(v)+4}" text-anchor="end">${uurTekst(v)}</text>`;
+  o.nachten.forEach((z, i) => {
+    const x = L + i*slot + (slot-bw)/2, mid = x + bw/2;
+    if (z.bed != null && z.op != null) {
+      // hele balk in één vorm met ronde hoeken (clipPath), daarbinnen het wakkere stuk onderaan
+      const yb = y(z.bed), h = Math.max(1, y(z.op) - yb), hw = z.wakker > 0 ? Math.min(h, Math.max(3, y(lo + z.wakker) - y(lo))) : 0;
+      svg += `<clipPath id="${id}-k${i}"><rect x="${x}" y="${yb}" width="${bw}" height="${h}" rx="4"/></clipPath><g clip-path="url(#${id}-k${i})">`
+        + `<rect x="${x}" y="${yb}" width="${bw}" height="${h}" fill="${o.kleur}"/>`
+        + (hw ? `<rect x="${x}" y="${yb+h-hw}" width="${bw}" height="${hw}" fill="${o.kleurWakker}"/><rect x="${x}" y="${yb+h-hw-1}" width="${bw}" height="1.5" fill="var(--card)"/>` : '') + '</g>';
+    } else if (z.bed != null || z.op != null) svg += `<circle cx="${mid}" cy="${y(z.bed != null ? z.bed : z.op)}" r="4" fill="${o.kleur}"/>`;   // nog maar één tijd ingevuld
+    if (n <= 12 || (n - 1 - i) % 2 === 0) svg += `<text class="ax" x="${mid}" y="${H-6}" text-anchor="middle">${esc(o.labels[i])}</text>`;
+    svg += `<rect data-i="${i}" x="${L+i*slot}" y="${T}" width="${slot}" height="${ph}" fill="transparent"/>`;
+  });
+  const t = v => v == null ? '?' : uurTekst(v);
+  GRAF[id] = { n, x: i => (L + (i+0.5)*slot)/W, y: i => { const z = o.nachten[i], v = z.bed != null ? z.bed : z.op; return (v == null ? T+ph/2 : y(v))/H; },
+    tip: i => { const z = o.nachten[i]; return `<b>${esc(o.labels[i])}</b><br>` + (z.bed == null && z.op == null && !z.slaap ? 'niet ingevuld'
+      : [z.bed != null || z.op != null ? t(z.bed) + ' → ' + t(z.op) : '', z.slaap ? uMin(z.slaap) + ' slaap' : '', z.wakker ? uMin(z.wakker) + ' wakker' : ''].filter(Boolean).join('<br>')); } };
+  const leg = o.nachten.some(z => z.wakker > 0) ? [{ naam: 'slaap', kleur: o.kleur }, { naam: "'s nachts wakker (hoelang, niet wanneer)", kleur: o.kleurWakker }] : [];
+  return `<div class="card grafiek" data-g="${id}"><div class="gt">${esc(o.titel)}</div>${o.sub?`<div class="gs">${esc(o.sub)}</div>`:''}
+    ${legenda(leg)}<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.titel)}">${svg}</svg><div class="tip"></div>
+    ${tabel(['', 'naar bed', 'wakker', 'slaap', "'s nachts wakker"], o.nachten.map((z, i) => [esc(o.labels[i]), z.bed == null ? '–' : t(z.bed), z.op == null ? '–' : t(z.op),
+      z.slaap ? uMin(z.slaap) : '–', z.wakker ? uMin(z.wakker) : '–']))}</div>`;
+}
 /** Tik of beweeg over een staaf/punt: waarde tonen. */
 function grafiekTips(){
   document.querySelectorAll('.grafiek').forEach(g => {
@@ -4089,9 +4176,15 @@ function renderTrends(){
   const mnd = []; for (let k = -5; k <= 1; k++) mnd.push(ymPlus(nu.slice(0,7), k));
   const mi = mnd.map(maandInfo);
   // slaap: laatste 14 nachten
-  const nachten = []; for (let k = 13; k >= 0; k--) nachten.push(plus(nu, -k));
-  const slaap = nachten.map(s => { const r = D.dagen.find(x => x.datum === s); return r && r.slaap ? r.slaap : null; });
-  const bed = nachten.map(s => { const r = D.dagen.find(x => x.datum === s); return r && r.bedtijd ? bedUur(r.bedtijd) : null; });
+  const nDagen = []; for (let k = 13; k >= 0; k--) nDagen.push(plus(nu, -k));
+  const slaapN = nDagen.map(s => {
+    const r = D.dagen.find(x => x.datum === s); if (!r) return { bed: null, op: null, slaap: 0, wakker: 0 };
+    const b = tijdOfLeeg(r.bedtijd), o = tijdOfLeeg(r.opstaan);
+    const bed = b ? bedUur(b) : null;                                     // opstaan telt door vanaf bedtijd: 23:30 → 07:30 = 23,5 → 31,5
+    return { bed, op: !o ? null : b ? bed + slaapUren(b, o) : mins(o) / 60 + 24, slaap: Number(r.slaap) || 0, wakker: wakkerUit(r) / 60 };
+  });
+  const nLabels = nDagen.map(s => String(dt(s).getDate()));
+  const geslapen = slaapN.filter(z => z.slaap).map(z => z.slaap);
   const leeg = !wc.some(w => w.studie || w.gamen || w.sport || w.coderen);
   $('#main').innerHTML = `
     <div class="seg" style="margin:10px 0">${[4,8,12].map(n => `<button data-tw="${n}" class="${n===trendWeken?'on':''}">${n} weken</button>`).join('')}</div>
@@ -4105,11 +4198,12 @@ function renderTrends(){
        series: [{ naam: 'keer', kleur: kleur(2), waarden: wc.map(w => w.sport) }], refs: [{ waarde: i.sportDoel, label: 'doel ' + i.sportDoel + '×' }] }) },
       { id: 'coderen', naam: 'Coderen', html: staven('coderen', { titel: 'Coderen per week', labels: lab, eenheid: 'u',
        series: [{ naam: 'uren', kleur: kleur(6), waarden: wc.map(w => w.coderen) }], refs: [{ waarde: i.codeerDoel, label: 'doel ' + u(i.codeerDoel) + ' u' }] }) },
-      { id: 'slaap', naam: 'Slaap', html: slaap.some(v => v != null) ? lijn('slaap', { titel: 'Slaap per nacht', sub: 'Laatste 14 nachten', labels: nachten.map(s => String(dt(s).getDate())),
-       waarden: slaap, eenheid: 'u', kleur: kleur(0), tipFmt: uMin, refs: [{ waarde: i.slaapDoel, label: 'doel ' + u(i.slaapDoel) + ' u' }] })
+      { id: 'slaap', naam: 'Slaap', html: geslapen.length ? lijn('slaap', { titel: 'Slaap per nacht',
+       sub: 'Laatste 14 nachten · gemiddeld ' + uMin(geslapen.reduce((t, x) => t + x, 0) / geslapen.length), labels: nLabels,
+       waarden: slaapN.map(z => z.slaap || null), eenheid: 'u', kleur: kleur(0), tipFmt: uMin, refs: [{ waarde: i.slaapDoel, label: 'doel ' + u(i.slaapDoel) + ' u' }] })
        : '<div class="card"><div class="gt">Slaap per nacht</div><div class="note">Nog niets ingevuld. Vul bij Vandaag in hoe laat je naar bed ging en wakker werd.</div></div>' },
-      { id: 'bed', naam: 'Naar bed', html: bed.some(v => v != null) ? lijn('bed', { titel: 'Hoe laat naar bed', sub: 'Laatste 14 nachten (datum = de ochtend erna)', labels: nachten.map(s => String(dt(s).getDate())),
-       waarden: bed, kleur: kleur(6), fmt: uurTekst }) : '' },
+      { id: 'bed', naam: 'Naar bed en op', html: slaapN.some(z => z.bed != null || z.op != null) ? nachten('bed', { titel: 'Van bed tot opstaan',
+       sub: 'Laatste 14 nachten (datum = de ochtend erna)', labels: nLabels, nachten: slaapN, kleur: kleur(0), kleurWakker: kleur(1) }) : '' },
       { id: 'werk', naam: 'Werkuren', html: staven('werk', { titel: W() + ': uren per maand', sub: 'Netto, na pauze', labels: mnd.map(m => MAANDEN[Number(m.slice(5))-1]), eenheid: 'u',
        series: [{ naam: 'gewerkt', kleur: kleur(0), waarden: mi.map(x => x.gew) }, { naam: 'gepland', kleur: ZACHT[donker()?'donker':'licht'], waarden: mi.map(x => x.tot - x.gew) }],
        refs: [i.grens1, i.grens2].filter(v => v > 0).map(v => ({ waarde: v, label: String(v), inline: true })) }) },
