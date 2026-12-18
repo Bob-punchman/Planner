@@ -399,7 +399,7 @@
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
 // Verhoog bij elke wijziging (jjjj.mm.dd, eventueel met -2, -3 als er op één dag meer updates zijn).
-const APP_VERSIE = '2026.12.18-3';
+const APP_VERSIE = '2026.12.18-4';
 const SERVER_MIN = '2026.11.30-1';    // deze app verwacht minstens deze Code.gs-versie (rooster, lessen verbergen, extra agenda, gat tussen lessen, reistijd, taken na vaste tijd, basisweek, voorbereiding per les)
 
 // ================= data & helpers =================
@@ -3792,11 +3792,12 @@ function openInstellingen(){
     $('#pTerug').onclick = openInstellingen;
   };
   // ---- automatisch opslaan: 1,5 s na de laatste wijziging, en meteen als het venster dicht gaat ----
-  let iTimer = null, iBezig = null, laatst = JSON.stringify(verzamel().o || null), vorige = JSON.parse(laatst || '{}');
+  let iTimer = null, iBezig = null, laatst = JSON.stringify(verzamel().o || null), vorige = JSON.parse(laatst) || {};   // bij een fout veld is laatst de tekst 'null'
   const status = (t, fout) => document.querySelectorAll('.iStatus').forEach(el => { el.textContent = t; el.classList.toggle('fout', !!fout); });
   /** Leest alle velden uit. Geeft { o } of { fout: 'tekst' }. */
   function verzamel(){
-    const exRijen = [...document.querySelectorAll('.exrow')].map(r => ({ naam: r.querySelector('.exNaam').value.trim().replace(/,/g, ' '),
+    // alleen binnen #iExtra: de lijst bij Versie → Snelheid gebruikt ook class exrow, maar heeft geen .exNaam (bugfix 2026.12.18-4)
+    const exRijen = [...document.querySelectorAll('#iExtra .exrow')].map(r => ({ naam: r.querySelector('.exNaam').value.trim().replace(/,/g, ' '),
       telt: !!r.querySelector('.exTelt button[data-v="ja"].on'), na: (r.querySelector('.exNa button.on') || {}).dataset?.v || '',
       maand: !r.querySelector('.exMaand button[data-v="nee"].on') })).filter(x => x.naam);
     const o = Object.assign({lesAgenda: $('#iAgenda').value.trim(),
