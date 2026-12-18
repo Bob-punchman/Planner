@@ -196,7 +196,6 @@
   .tabelwrap{overflow-x:auto}
   .grafiek{position:relative}
   .grafiek svg{display:block;width:100%;height:auto;overflow:visible}
-  .grafiek .gt{font-weight:600;margin-bottom:2px}
   .grafiek .gs{font-size:13px;color:var(--muted);margin-bottom:6px}
   .grafiek .ax{font-size:11px;fill:var(--muted)}
   .grafiek .grid{stroke:var(--line);stroke-width:1}
@@ -244,6 +243,18 @@
   .vblok > .vinhoud > h2:first-child{margin-top:8px}
   .kopplek{visibility:hidden}                       /* onzichtbaar kopje, zodat de bovenste kaarten op één lijn beginnen */
   .vblok.uit,.vblok.leeg{display:none}
+  /* Raster (Trends, meer dan 1 kolom): elk blok gebruikt 4 rijen van hetzelfde raster: titel, kop (onderschrift + legenda),
+     grafiek, tabel. subgrid = het blok neemt de rijhoogtes van het grote raster over, dus die 4 lijnen lopen door over alle
+     kolommen. Klap je een tabel uit, dan wordt alleen die rij hoger. */
+  .vkaarten.raster{align-items:stretch}
+  .vkaarten.raster > .vkol{display:contents}
+  .vkaarten.raster .vblok:not(.uit):not(.leeg),.vkaarten.raster .vinhoud,.vkaarten.raster .vinhoud > .card{display:grid;grid-template-rows:subgrid;grid-template-columns:minmax(0,1fr)}
+  .vkaarten.raster .vinhoud{grid-row:1 / -1}
+  .vkaarten.raster .vinhoud > h2{grid-row:1;align-self:end}
+  .vkaarten.raster .vinhoud > .card{grid-row:2 / -1;margin:0}
+  .vkaarten.raster .card > .gk{grid-row:1}
+  .vkaarten.raster .card > svg,.vkaarten.raster .card > .note{grid-row:2}
+  .vkaarten.raster .card > details{grid-row:3}
   .vkaarten.indelen{align-items:stretch}               /* tijdens indelen: kolommen even hoog, zodat je overal in een kolom kunt loslaten */
   .vkaarten.indelen .vkol{min-height:160px;border-radius:12px;background:var(--soft);padding:6px 6px 60px}
   .vkaarten.indelen .vblok{display:block;outline:2px dashed var(--line);outline-offset:3px;border-radius:12px;cursor:grab}
@@ -388,7 +399,7 @@
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
 // Verhoog bij elke wijziging (jjjj.mm.dd, eventueel met -2, -3 als er op één dag meer updates zijn).
-const APP_VERSIE = '2026.12.18-2';
+const APP_VERSIE = '2026.12.18-3';
 const SERVER_MIN = '2026.11.30-1';    // deze app verwacht minstens deze Code.gs-versie (rooster, lessen verbergen, extra agenda, gat tussen lessen, reistijd, taken na vaste tijd, basisweek, voorbereiding per les)
 
 // ================= data & helpers =================
@@ -4038,6 +4049,9 @@ const PAL = { licht:['#2a78d6','#eb6834','#1baf7a','#eda100','#e87ba4','#008300'
 const ZACHT = { licht:'#86b6ef', donker:'#184f95' };   // lichtere stap van dezelfde blauwe tint (gepland)
 const donker = () => document.documentElement.dataset.thema === 'donker';
 const kleur = n => PAL[donker() ? 'donker' : 'licht'][n];
+// Elke grafiek heeft dezelfde maat en marges, zodat assen en balken naast elkaar op één lijn staan (sinds 2026.12.18-3).
+// L = ruimte links voor de getallen (breed genoeg voor "18:00").
+const GMAAT = { W: 340, H: 180, L: 38, R: 6, T: 14, B: 22 };
 const GRAF = {};
 function mooiMax(v){ const p = Math.pow(10, Math.floor(Math.log10(v))); for (const f of [1,2,2.5,4,5,10]) if (f*p >= v) return f*p; return 10*p; }
 function rond(x, y, w, h, r){ r = Math.min(r, h, w/2); if (h <= 0) return '';
@@ -4049,7 +4063,7 @@ function tabel(kop, rijen){ return `<details><summary>Als tabel</summary><div cl
 
 /** Staafgrafiek (optioneel gestapeld), met streepjes (bijv. doel per week) en referentielijnen. */
 function staven(id, o){
-  const W = 340, H = 170, L = 28, R = 6, T = 14, B = 22, pw = W-L-R, ph = H-T-B, n = o.labels.length;
+  const { W, H, L, R, T, B } = GMAAT; const pw = W-L-R, ph = H-T-B, n = o.labels.length;
   const tot = o.labels.map((_,i) => o.series.reduce((t,s) => t + (s.waarden[i]||0), 0));
   const max = mooiMax(Math.max(1, ...tot, ...(o.refs||[]).map(r=>r.waarde), ...(o.streep ? o.streep.waarden.filter(v=>v!=null) : [])) * 1.05);
   const y = v => T + ph - v/max*ph, slot = pw/n, bw = Math.min(26, slot*0.6);
@@ -4073,15 +4087,15 @@ function staven(id, o){
     + (o.streep && o.streep.waarden[i] != null ? `<br>${esc(o.streep.naam)}: ${u(o.streep.waarden[i])} ${o.eenheid||''}` : ''), x: i => (L + (i+0.5)*slot)/W, y: i => y(tot[i])/H };
   const leg = o.series.map(s => ({naam:s.naam, kleur:s.kleur})).concat(o.streep ? [{naam:o.streep.naam, soort:'lijn'}] : [])
     .concat((o.refs||[]).length ? [{naam: o.refs.every(r=>r.inline) ? 'bonusgrenzen' : o.refs.map(r=>r.label).join(' / '), soort:'stip'}] : []);
-  return `<div class="card grafiek" data-g="${id}"><div class="gt">${esc(o.titel)}</div>${o.sub?`<div class="gs">${esc(o.sub)}</div>`:''}
-    ${legenda(leg)}<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.titel)}">${svg}</svg><div class="tip"></div>
+  return `<h2>${esc(o.titel)}</h2><div class="card grafiek" data-g="${id}"><div class="gk">${o.sub?`<div class="gs">${esc(o.sub)}</div>`:''}
+    ${legenda(leg)}</div><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.titel)}">${svg}</svg><div class="tip"></div>
     ${tabel(['', ...o.series.map(s=>s.naam), ...(o.streep?[o.streep.naam]:[])],
       o.labels.map((l,i) => [esc(l), ...o.series.map(s => u(s.waarden[i]||0)), ...(o.streep ? [o.streep.waarden[i]==null?'–':u(o.streep.waarden[i])] : [])]))}</div>`;
 }
 
 /** Lijngrafiek met gaten waar niets is ingevuld. */
 function lijn(id, o){
-  const W = 340, H = 160, L = 28, R = 6, T = 14, B = 22, pw = W-L-R, ph = H-T-B, n = o.labels.length;
+  const { W, H, L, R, T, B } = GMAAT; const pw = W-L-R, ph = H-T-B, n = o.labels.length;
   const vals = o.waarden.filter(v => v != null);
   const lo = Math.max(0, Math.floor(Math.min(...vals, ...(o.refs||[]).map(r=>r.waarde)) - 1)), hi = Math.ceil(Math.max(...vals, ...(o.refs||[]).map(r=>r.waarde)) + 0.5);
   const y = v => T + ph - (v-lo)/(hi-lo)*ph, x = i => L + (n === 1 ? pw/2 : i*pw/(n-1));
@@ -4096,8 +4110,8 @@ function lijn(id, o){
   const toon = v => o.tipFmt ? o.tipFmt(v) : o.fmt ? o.fmt(v) : u(v) + ' ' + (o.eenheid||'');
   GRAF[id] = { n, tip: i => `<b>${esc(o.labels[i])}</b><br>${o.waarden[i]==null ? 'niet ingevuld' : toon(o.waarden[i])}`,
                x: i => x(i)/W, y: i => (o.waarden[i]==null ? T+ph/2 : y(o.waarden[i]))/H };
-  return `<div class="card grafiek" data-g="${id}"><div class="gt">${esc(o.titel)}</div>${o.sub?`<div class="gs">${esc(o.sub)}</div>`:''}
-    ${(o.refs||[]).length ? legenda([{naam:o.reeks||'per nacht', kleur:o.kleur}, {naam:o.refs.map(r=>r.label).join(' / '), soort:'stip'}]) : ''}
+  return `<h2>${esc(o.titel)}</h2><div class="card grafiek" data-g="${id}"><div class="gk">${o.sub?`<div class="gs">${esc(o.sub)}</div>`:''}
+    ${(o.refs||[]).length ? legenda([{naam:o.reeks||'per nacht', kleur:o.kleur}, {naam:o.refs.map(r=>r.label).join(' / '), soort:'stip'}]) : ''}</div>
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.titel)}">${svg}</svg><div class="tip"></div>
     ${tabel(['', o.eenheid || ''], o.labels.map((l,i) => [esc(l), o.waarden[i]==null?'–':(o.tipFmt ? o.tipFmt(o.waarden[i]) : o.fmt ? o.fmt(o.waarden[i]) : u(o.waarden[i]))]))}</div>`;
 }
@@ -4108,7 +4122,7 @@ function lijn(id, o){
  * Zo is het blauwe deel precies zo lang als je slaap. Het slaapdoel staat in de lijngrafiek 'Slaap per nacht'.
  */
 function nachten(id, o){
-  const W = 340, H = 220, L = 38, R = 6, T = 10, B = 22, pw = W-L-R, ph = H-T-B, n = o.labels.length;
+  const { W, H, L, R, T, B } = GMAAT; const pw = W-L-R, ph = H-T-B, n = o.labels.length;
   const vals = o.nachten.flatMap(z => [z.bed, z.op]).filter(v => v != null);
   let lo = Math.floor(Math.min(...vals)), hi = Math.ceil(Math.max(...vals));
   const stap = hi - lo > 12 ? 3 : 2;
@@ -4133,8 +4147,8 @@ function nachten(id, o){
     tip: i => { const z = o.nachten[i]; return `<b>${esc(o.labels[i])}</b><br>` + (z.bed == null && z.op == null && !z.slaap ? 'niet ingevuld'
       : [z.bed != null || z.op != null ? t(z.bed) + ' → ' + t(z.op) : '', z.slaap ? uMin(z.slaap) + ' slaap' : '', z.wakker ? uMin(z.wakker) + ' wakker' : ''].filter(Boolean).join('<br>')); } };
   const leg = o.nachten.some(z => z.wakker > 0) ? [{ naam: 'slaap', kleur: o.kleur }, { naam: "'s nachts wakker (hoelang, niet wanneer)", kleur: o.kleurWakker }] : [];
-  return `<div class="card grafiek" data-g="${id}"><div class="gt">${esc(o.titel)}</div>${o.sub?`<div class="gs">${esc(o.sub)}</div>`:''}
-    ${legenda(leg)}<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.titel)}">${svg}</svg><div class="tip"></div>
+  return `<h2>${esc(o.titel)}</h2><div class="card grafiek" data-g="${id}"><div class="gk">${o.sub?`<div class="gs">${esc(o.sub)}</div>`:''}
+    ${legenda(leg)}</div><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.titel)}">${svg}</svg><div class="tip"></div>
     ${tabel(['', 'naar bed', 'wakker', 'slaap', "'s nachts wakker"], o.nachten.map((z, i) => [esc(o.labels[i]), z.bed == null ? '–' : t(z.bed), z.op == null ? '–' : t(z.op),
       z.slaap ? uMin(z.slaap) : '–', z.wakker ? uMin(z.wakker) : '–']))}</div>`;
 }
@@ -4201,7 +4215,7 @@ function renderTrends(){
       { id: 'slaap', naam: 'Slaap', html: geslapen.length ? lijn('slaap', { titel: 'Slaap per nacht',
        sub: 'Laatste 14 nachten · gemiddeld ' + uMin(geslapen.reduce((t, x) => t + x, 0) / geslapen.length), labels: nLabels,
        waarden: slaapN.map(z => z.slaap || null), eenheid: 'u', kleur: kleur(0), tipFmt: uMin, refs: [{ waarde: i.slaapDoel, label: 'doel ' + u(i.slaapDoel) + ' u' }] })
-       : '<div class="card"><div class="gt">Slaap per nacht</div><div class="note">Nog niets ingevuld. Vul bij Vandaag in hoe laat je naar bed ging en wakker werd.</div></div>' },
+       : '<h2>Slaap per nacht</h2><div class="card"><div class="note">Nog niets ingevuld. Vul bij Vandaag in hoe laat je naar bed ging en wakker werd.</div></div>' },
       { id: 'bed', naam: 'Naar bed en op', html: slaapN.some(z => z.bed != null || z.op != null) ? nachten('bed', { titel: 'Van bed tot opstaan',
        sub: 'Laatste 14 nachten (datum = de ochtend erna)', labels: nLabels, nachten: slaapN, kleur: kleur(0), kleurWakker: kleur(1) }) : '' },
       { id: 'werk', naam: 'Werkuren', html: staven('werk', { titel: W() + ': uren per maand', sub: 'Netto, na pauze', labels: mnd.map(m => MAANDEN[Number(m.slice(5))-1]), eenheid: 'u',
@@ -4797,11 +4811,18 @@ function indelingHtml(scherm, blokken){
   const heeftKop = x => /^\s*<h2[\s>]/.test(per[x.id].html || '');
   const bovenste = [...Array(n)].map((_, i) => lijst.find(x => kolVan(x) === i + 1 && zichtbaar(x))).filter(Boolean);
   const metPlek = new Set(!bezigMee && n > 1 && bovenste.some(heeftKop) ? bovenste.filter(x => !heeftKop(x)).map(x => x.id) : []);
+  // Trends: vast raster (niet tijdens het indelen, dan zijn het gewone kolommen om in te slepen)
+  const raster = scherm === 'trends' && n > 1 && !bezigMee;
+  const plek = x => {                                        // plaats in het raster: kolom, en 4 rijen per blok
+    if (!raster || !zichtbaar(x)) return '';
+    const rij = lijst.filter(y => kolVan(y) === kolVan(x) && zichtbaar(y)).indexOf(x);
+    return `style="grid-column:${kolVan(x)};grid-row:${rij * 4 + 1} / span 4"`;
+  };
   const blokHtml = x => {
     const b = per[x.id]; if (!b) return '';
     const leeg = !String(b.html || '').trim(), k = kolVan(x);
     const inKol = lijst.filter(y => kolVan(y) === k), pos = inKol.indexOf(x);
-    return `<div class="vblok ${x.aan ? '' : 'uit'} ${leeg ? 'leeg' : ''}" data-id="${x.id}" ${bezigMee ? 'draggable="true"' : ''}>
+    return `<div class="vblok ${x.aan ? '' : 'uit'} ${leeg ? 'leeg' : ''}" data-id="${x.id}" ${plek(x)} ${bezigMee ? 'draggable="true"' : ''}>
       ${bezigMee ? `<div class="blokbalk"><span class="greep" title="slepen">⠿</span><span class="bnaam">${esc(b.naam)}${x.aan ? '' : ' · verborgen'}${leeg ? ' · nu leeg' : ''}</span>
         ${n > 1 ? `<button class="mini-knop" data-ilinks="${x.id}" aria-label="kolom naar links" ${k === 1 ? 'disabled' : ''}>◀</button>
         <button class="mini-knop" data-irechts="${x.id}" aria-label="kolom naar rechts" ${k === n ? 'disabled' : ''}>▶</button>` : ''}
@@ -4815,7 +4836,7 @@ function indelingHtml(scherm, blokken){
   return `${bezigMee ? `<div class="infobox indelbalk"><div class="grow"><b>Indeling aanpassen</b> (alleen op dit apparaat, voor ${n === 1 ? 'een smal scherm' : `een venster met ${n} kolommen`}): sleep aan ⠿${n > 1 ? ', ◀ ▶ = andere kolom' : ''}, ▲▼ = volgorde, 👁 = tonen/verbergen.</div>
       <div class="row" style="margin-top:8px;flex-wrap:wrap"><button class="btn small" id="iBewaar">Opslaan</button>
       <button class="btn sec small" id="iAnnuleer">Annuleren</button><button class="btn ghost small" id="iStandaard">Standaard</button></div></div>` : ''}
-    <div class="vkaarten ${bezigMee ? 'indelen' : ''}" data-scherm="${scherm}" style="grid-template-columns:repeat(${n},minmax(0,1fr))">${kolommen}</div>
+    <div class="vkaarten ${bezigMee ? 'indelen' : raster ? 'raster' : ''}" data-scherm="${scherm}" style="grid-template-columns:repeat(${n},minmax(0,1fr))">${kolommen}</div>
     ${bezigMee ? '' : `<button class="btn ghost small" id="iStart" style="margin:6px auto 0;display:block">Indeling aanpassen</button>`}`;
 }
 /** Kolom en volgorde zoals ze nu op het scherm staan (na slepen) in de werkkopie zetten. */
