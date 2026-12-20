@@ -399,7 +399,7 @@
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
 // Verhoog bij elke wijziging (jjjj.mm.dd, eventueel met -2, -3 als er op één dag meer updates zijn).
-const APP_VERSIE = '2026.12.20-1';
+const APP_VERSIE = '2026.12.20-2';
 const SERVER_MIN = '2026.11.30-1';    // deze app verwacht minstens deze Code.gs-versie (rooster, lessen verbergen, extra agenda, gat tussen lessen, reistijd, taken na vaste tijd, basisweek, voorbereiding per les)
 
 // ================= data & helpers =================
@@ -459,10 +459,13 @@ function planVan(x){
 function maandVerschil(ym){
   const alle = D.diensten.filter(x => x.datum.startsWith(ym + '-')).sort((a,b) => (a.datum+a.begin).localeCompare(b.datum+b.begin));
   const gewerkt = alle.filter(x => x.status === 'gewerkt');
-  const rijen = gewerkt.filter(planVan).map(x => { const p = nettoU(planVan(x)), w = nettoU(x); return { x, plan: p, werk: w, verschil: w - p }; });
+  const rijen = gewerkt.filter(planVan).map(x => { const p = nettoU(planVan(x)), w = nettoU(x); 
+    // waar komt het verschil vandaan: andere tijden, of langer/korter pauze (samen = verschil)
+    const doorPauze = ((Number(planVan(x).pauze) || 0) - (Number(x.pauze) || 0)) / 60;
+    return { x, plan: p, werk: w, verschil: w - p, doorPauze, doorTijd: w - p - doorPauze }; });
   const som = (l, f) => l.reduce((t, r) => t + f(r), 0);
   const plan = som(rijen, r => r.plan), werk = som(rijen, r => r.werk), vervallen = alle.filter(x => x.status === 'vervallen');
-  return { rijen, plan, werk, verschil: werk - plan, onbekend: gewerkt.filter(x => !planVan(x)),
+  return { rijen, plan, werk, verschil: werk - plan, doorTijd: som(rijen, r => r.doorTijd), doorPauze: som(rijen, r => r.doorPauze), onbekend: gewerkt.filter(x => !planVan(x)),
            vervallen, vervallenU: som(vervallen, nettoU),
            open: alle.filter(x => x.status === 'gepland' && x.datum < vandaag()) };
 }
@@ -2143,9 +2146,11 @@ function vakantiesPlakken(){
 }
 
 // ================= DIENSTEN (onderdeel van Maand → Werk) =================
+/** Dienst van vandaag die al voorbij is (tot na middernacht = pas morgen). */
+function isAfgelopen(x){ const n = new Date(); return x.datum === vandaag() && mins(x.eind) > mins(x.begin) && mins(x.eind) <= n.getHours() * 60 + n.getMinutes(); }
 function dienstItem(x){
   const nu = vandaag(), verv = x.status === 'vervallen';
-  const open = !verv && x.datum < nu && x.status !== 'gewerkt';
+  const open = !verv && x.status !== 'gewerkt' && (x.datum < nu || isAfgelopen(x));
   return `<div class="list-item ${verv?'vervallen':''}" data-id="${x.id}"><div class="grow">
     <div class="name">${dagKort(x.datum)} · ${x.begin}–${x.eind}</div>
     <div class="sub">${esc(x.waar||W())} · ${u(nettoU(x))} u netto${x.toeslag>100?' · '+x.toeslag+'%':''}${isLaat(x)?' · laat':''}${x.agendaId?' · uit agenda':' · handmatig'}</div></div>
@@ -2176,10 +2181,24 @@ function alleDiensten(){
 function dienstKnoppen(){
   document.querySelectorAll('.list-item[data-id]').forEach(el => el.onclick = () =>
     openDienst(Object.assign({}, D.diensten.find(x=>x.id===el.dataset.id))));
-  document.querySelectorAll('[data-ok]').forEach(el => el.onclick = async e => {
-    e.stopPropagation();
-    const x = Object.assign({}, D.diensten.find(d=>d.id===el.dataset.ok), {status:'gewerkt'});
-    D = await api('bewaarDienst', x); render(); toast('Afgevinkt ✓ Eerder klaar? Tik op de dienst.');
+  document.querySelectorAll('[data-ok]').forEach(el => el.onclick = e => {
+    e.stopPropagation(); vraagPauze(D.diensten.find(d=>d.id===el.dataset.ok)); });
+}
+const PAUZES = [0, 15, 30, 60];   // keuzes bij "Gewerkt?" (minuten); een andere pauze kan via de dienst zelf
+/** "Gewerkt?": vraag hoeveel pauze je had en zet de dienst daarmee meteen op Gewerkt. */
+function vraagPauze(x){
+  sheet(`<h3>Hoeveel pauze had je?</h3>
+    <div class="sub">${dagKort(x.datum)} · ${x.begin}–${x.eind} · ${esc(x.waar || W())}</div>
+    <div class="row" style="margin:14px 0;gap:8px">${PAUZES.map(p => `<button class="btn sec" style="flex:1;padding-left:4px;padding-right:4px" data-pauze="${p}">${p ? p + ' min' : 'Geen'}</button>`).join('')}</div>
+    <div class="note">Verwacht: ${Number(x.pauze) || 0} min. Je keuze telt mee in je uren en loon.</div>
+    <button class="btn ghost" id="pAnders">Andere tijden of pauze invullen</button>
+    <button class="btn ghost" id="pAnn">Annuleren</button>`);
+  $('#pAnn').onclick = closeSheet;
+  $('#pAnders').onclick = () => openDienst(Object.assign({}, x, {status: 'gewerkt'}));
+  document.querySelectorAll('[data-pauze]').forEach(b => b.onclick = async () => {
+    const knoppen = document.querySelectorAll('[data-pauze]'); knoppen.forEach(k => k.disabled = true);
+    try { D = await api('bewaarDienst', Object.assign({}, x, {status: 'gewerkt', pauze: Number(b.dataset.pauze)})); closeSheet(); render(); toast('Afgevinkt ✓'); }
+    catch(e) { knoppen.forEach(k => k.disabled = false); }
   });
 }
 
@@ -2696,13 +2715,16 @@ function verschilKaart(){
   const v = maandVerschil(ym), n = (l, een, meer) => l.length + ' ' + (l.length === 1 ? een : meer);
   // afronden vóór het kiezen van het teken, anders krijg je "−0"
   const pm = x => { const r = Math.round(x * 100) / 100; return (r > 0 ? '+' : r < 0 ? '−' : '') + u(Math.abs(r)); };
+  // 'tijd −0,5 · pauze +0,25' onder de dienst; alleen wat echt verschilt
+  const uitleg = r => { const d = [['tijd', r.doorTijd], ['pauze', r.doorPauze]].filter(([, n]) => Math.abs(n) >= 0.005).map(([t, n]) => t + ' ' + pm(n));
+    return d.length ? `<br><span class="sub">${d.map(t => `<span style="white-space:nowrap">${t}</span>`).join(' · ')}</span>` : ''; };
   const noten = [];
   if (v.open.length) noten.push(`${n(v.open, 'dienst staat', 'diensten staan')} nog niet op Gewerkt en ${v.open.length === 1 ? 'telt' : 'tellen'} nog niet mee.`);
   if (v.onbekend.length) noten.push(`Van ${n(v.onbekend, 'gewerkte dienst', 'gewerkte diensten')} is de planning niet bekend (${v.onbekend.map(x => dagKort(x.datum)).join(', ')}): niet meegeteld.`);
   const tabel = !v.rijen.length ? '<div class="empty">Nog geen gewerkte diensten om te vergelijken.</div>' : `<div class="tabelwrap"><table>
       <tr><th>Dienst</th><th>Ingepland</th><th>Gewerkt</th><th>Verschil</th></tr>
-      ${v.rijen.map(r => `<tr><td>${dagKort(r.x.datum)}</td><td>${u(r.plan)}</td><td>${u(r.werk)}</td><td>${pm(r.verschil)}</td></tr>`).join('')}
-      <tr><td><b>Totaal</b></td><td><b>${u(v.plan)}</b></td><td><b>${u(v.werk)}</b></td><td><b>${pm(v.verschil)}</b></td></tr></table></div>`;
+      ${v.rijen.map(r => `<tr><td style="white-space:normal">${dagKort(r.x.datum)}${uitleg(r)}</td><td>${u(r.plan)}</td><td>${u(r.werk)}</td><td>${pm(r.verschil)}</td></tr>`).join('')}
+      <tr><td style="white-space:normal"><b>Totaal</b>${uitleg(v)}</td><td><b>${u(v.plan)}</b></td><td><b>${u(v.werk)}</b></td><td><b>${pm(v.verschil)}</b></td></tr></table></div>`;
   // uitgevallen diensten apart: die horen niet bij 'eerder klaar of langer gebleven'
   const jaar = ym.slice(0, 4), ditJaar = D.diensten.filter(x => x.status === 'vervallen' && x.datum.startsWith(jaar + '-'));
   const uitval = !ditJaar.length ? '' : `<div class="tabelwrap"><table style="margin-top:14px">
