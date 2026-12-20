@@ -399,7 +399,7 @@
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
 // Verhoog bij elke wijziging (jjjj.mm.dd, eventueel met -2, -3 als er op één dag meer updates zijn).
-const APP_VERSIE = '2026.12.19-2';
+const APP_VERSIE = '2026.12.20-1';
 const SERVER_MIN = '2026.11.30-1';    // deze app verwacht minstens deze Code.gs-versie (rooster, lessen verbergen, extra agenda, gat tussen lessen, reistijd, taken na vaste tijd, basisweek, voorbereiding per les)
 
 // ================= data & helpers =================
@@ -452,8 +452,8 @@ function maandInfo(ym){
 }
 /** Hoe was je ingepland bij dienst x? Vorm {begin, eind, pauze}, of null als dat niet bekend is. */
 function planVan(x){
-  if (x.status !== 'gewerkt') return { begin: x.begin, eind: x.eind, pauze: x.pauze };   // nog niet gewerkt: de tijden zelf zijn de planning
-  return x.planBegin && x.planEind ? { begin: x.planBegin, eind: x.planEind, pauze: Number(x.planPauze) || 0 } : null;
+  if (x.planBegin && x.planEind) return { begin: x.planBegin, eind: x.planEind, pauze: Number(x.planPauze) || 0 };
+  return x.status !== 'gewerkt' ? { begin: x.begin, eind: x.eind, pauze: x.pauze } : null;
 }
 /** Ingepland tegenover gewerkt in maand ym (netto uren). Alleen gewerkte diensten met een bekende planning tellen in de totalen. */
 function maandVerschil(ym){
@@ -563,9 +563,11 @@ function lokaal(fn, a){             // laat de wijziging meteen zien, ook zonder
   } else if (fn === 'bewaarDienst') {   // bijv. "Gewerkt?" afvinken op locatie zonder bereik
     const oud = d.diensten.find(y => y.id === a.id) || {};
     const x = Object.assign({}, oud, a, {pauze: Number(a.pauze) || 0, toeslag: Number(a.toeslag) || 100, status: a.status || 'gepland'});
-    // planning vastleggen, net als dienstPlan_ op de server
-    if (x.status !== 'gewerkt') Object.assign(x, {planBegin: '', planEind: '', planPauze: ''});
-    else if (oud.id && oud.status !== 'gewerkt') Object.assign(x, {planBegin: oud.begin, planEind: oud.eind, planPauze: oud.pauze});
+    // planning vastleggen, net als dienstPlan_ op de server (uit de werkagenda: dat doet de server zelf)
+    if (!oud.agendaId) {
+      if (x.status !== 'gewerkt') Object.assign(x, {planBegin: '', planEind: '', planPauze: ''});
+      else if (oud.id && oud.status !== 'gewerkt') Object.assign(x, {planBegin: oud.begin, planEind: oud.eind, planPauze: oud.pauze});
+    }
     d.diensten = d.diensten.filter(y => y.id !== x.id).concat([x]);
   }
   return d;
@@ -2200,8 +2202,8 @@ function openDienst(x){
     <label class="f">Opmerking</label><input id="sOpm" value="${esc(x.opmerking)}" placeholder="bijv. eten meenemen">
     <div class="card" id="sInfo"></div>
     ${x.agendaId ? `<div class="note">${x.status==='vervallen' ? 'Deze dienst staat niet meer in je werkagenda. Laat hem staan, dan telt hij mee bij Uitgevallen (Maand → Werk). Verwijderen haalt hem daar ook weg.'
-      : 'Komt uit je werkagenda. Zolang hij op Gepland staat, volgen de tijden de agenda. Op Gewerkt houdt hij jouw tijden vast (handig als je eerder klaar was).'}</div>` : ''}
-    ${x.status==='gewerkt' && planVan(x) ? `<div class="note">Ingepland was ${planVan(x).begin}–${planVan(x).eind} (${u(nettoU(planVan(x)))} u netto).</div>` : ''}
+      : 'Komt uit je werkagenda. Zolang hij op Gepland staat, volgen de tijden de agenda. Past je werk de agenda na de dienst aan, dan worden dat je gewerkte uren, ook als hij al op Gewerkt staat. Vul je zelf andere tijden in en zet je hem op Gewerkt, dan blijven die staan.'}</div>` : ''}
+    ${x.planBegin && planVan(x) ? `<div class="note">Ingepland was ${planVan(x).begin}–${planVan(x).eind} (${u(nettoU(planVan(x)))} u netto).</div>` : ''}
     <button class="btn" id="sOk">Opslaan</button>
     ${nieuw?'':'<button class="btn danger" id="sDel" style="margin-top:8px">Verwijderen</button>'}
     <button class="btn ghost" id="sAnn">Annuleren</button>`);
@@ -2689,7 +2691,7 @@ function openUitje(p){
 /** Kaart bij Maand → Werk: hoe was je ingepland en hoeveel heb je echt gewerkt? */
 function verschilKaart(){
   const kop = '<h2>Ingepland en gewerkt</h2>';
-  if (!versieMin(D.versie, '2026.12.19-1'))
+  if (!versieMin(D.versie, '2026.12.20-1'))
     return kop + '<div class="card"><div class="note">Werkt zodra de nieuwe Code.gs online staat (⚙︎ → Versie).</div></div>';
   const v = maandVerschil(ym), n = (l, een, meer) => l.length + ' ' + (l.length === 1 ? een : meer);
   // afronden vóór het kiezen van het teken, anders krijg je "−0"
@@ -2709,7 +2711,7 @@ function verschilKaart(){
       <tr><td><b>Deze maand</b> <span class="sub">${n(v.vervallen, 'dienst', 'diensten')}</span></td><td><b>${u(v.vervallenU)}</b></td></tr>
       <tr><td>Heel ${jaar} <span class="sub">${n(ditJaar, 'dienst', 'diensten')}</span></td><td>${u(ditJaar.reduce((t, x) => t + nettoU(x), 0))}</td></tr></table></div>`;
   return `${kop}<div class="card">${tabel}${uitval}${noten.map(t => `<div class="note">${t}</div>`).join('')}
-    <div class="note">Uren netto, na pauze. Eerder klaar of langer gebleven? Tik bij Diensten op de dienst en pas de tijden aan.</div></div>`;
+    <div class="note">Uren netto, na pauze. Past je werk de agenda na de dienst aan, dan komen die uren hier vanzelf. Zelf aanpassen kan ook: tik bij Diensten op de dienst.</div></div>`;
 }
 function maandWerk(mi){
   const i = I(), g1 = i.grens1, g2 = i.grens2;
