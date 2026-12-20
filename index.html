@@ -399,7 +399,7 @@
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
 // Verhoog bij elke wijziging (jjjj.mm.dd, eventueel met -2, -3 als er op één dag meer updates zijn).
-const APP_VERSIE = '2026.12.20-2';
+const APP_VERSIE = '2026.12.20-3';
 const SERVER_MIN = '2026.11.30-1';    // deze app verwacht minstens deze Code.gs-versie (rooster, lessen verbergen, extra agenda, gat tussen lessen, reistijd, taken na vaste tijd, basisweek, voorbereiding per les)
 
 // ================= data & helpers =================
@@ -452,9 +452,16 @@ function maandInfo(ym){
 }
 /** Hoe was je ingepland bij dienst x? Vorm {begin, eind, pauze}, of null als dat niet bekend is. */
 function planVan(x){
-  if (x.planBegin && x.planEind) return { begin: x.planBegin, eind: x.planEind, pauze: Number(x.planPauze) || 0 };
+  if (x.planBegin && x.planEind) {
+    const p = { begin: x.planBegin, eind: x.planEind }, leeg = x.planPauze === '' || x.planPauze == null;
+    p.pauze = leeg ? stdPauze(brutoU(p)) : Number(x.planPauze) || 0;   // zelf in de sheet ingevuld zonder pauze: standaardpauze
+    return p;
+  }
   return x.status !== 'gewerkt' ? { begin: x.begin, eind: x.eind, pauze: x.pauze } : null;
 }
+/** Vervallen dienst, maar op dezelfde dag heb je een andere: verplaatst, niet uitgevallen. */
+const isVerplaatst = x => x.status === 'vervallen' && dienstenOp(x.datum).length > 0;
+const isUitgevallen = x => x.status === 'vervallen' && !isVerplaatst(x);
 /** Ingepland tegenover gewerkt in maand ym (netto uren). Alleen gewerkte diensten met een bekende planning tellen in de totalen. */
 function maandVerschil(ym){
   const alle = D.diensten.filter(x => x.datum.startsWith(ym + '-')).sort((a,b) => (a.datum+a.begin).localeCompare(b.datum+b.begin));
@@ -464,9 +471,9 @@ function maandVerschil(ym){
     const doorPauze = ((Number(planVan(x).pauze) || 0) - (Number(x.pauze) || 0)) / 60;
     return { x, plan: p, werk: w, verschil: w - p, doorPauze, doorTijd: w - p - doorPauze }; });
   const som = (l, f) => l.reduce((t, r) => t + f(r), 0);
-  const plan = som(rijen, r => r.plan), werk = som(rijen, r => r.werk), vervallen = alle.filter(x => x.status === 'vervallen');
+  const plan = som(rijen, r => r.plan), werk = som(rijen, r => r.werk), vervallen = alle.filter(isUitgevallen);
   return { rijen, plan, werk, verschil: werk - plan, doorTijd: som(rijen, r => r.doorTijd), doorPauze: som(rijen, r => r.doorPauze), onbekend: gewerkt.filter(x => !planVan(x)),
-           vervallen, vervallenU: som(vervallen, nettoU),
+           verplaatst: alle.filter(isVerplaatst), vervallen, vervallenU: som(vervallen, nettoU),
            open: alle.filter(x => x.status === 'gepland' && x.datum < vandaag()) };
 }
 function grensTekst(uren){
@@ -2154,7 +2161,7 @@ function dienstItem(x){
   return `<div class="list-item ${verv?'vervallen':''}" data-id="${x.id}"><div class="grow">
     <div class="name">${dagKort(x.datum)} · ${x.begin}–${x.eind}</div>
     <div class="sub">${esc(x.waar||W())} · ${u(nettoU(x))} u netto${x.toeslag>100?' · '+x.toeslag+'%':''}${isLaat(x)?' · laat':''}${x.agendaId?' · uit agenda':' · handmatig'}</div></div>
-    ${verv ? '<span class="badge warn">vervallen</span>' : open ? `<button class="btn sec small" data-ok="${x.id}">Gewerkt?</button>`
+    ${verv ? `<span class="badge ${isVerplaatst(x) ? 'none">verplaatst' : 'warn">vervallen'}</span>` : open ? `<button class="btn sec small" data-ok="${x.id}">Gewerkt?</button>`
            : `<span class="badge ${x.status==='gewerkt'?'':'none'}">${x.status}</span>`}</div>`;
 }
 function werkKop(){
@@ -2220,7 +2227,7 @@ function openDienst(x){
       <button data-v="gepland" class="${x.status!=='gewerkt'?'on':''}">Gepland</button><button data-v="gewerkt" class="${x.status==='gewerkt'?'on':''}">Gewerkt</button></div>
     <label class="f">Opmerking</label><input id="sOpm" value="${esc(x.opmerking)}" placeholder="bijv. eten meenemen">
     <div class="card" id="sInfo"></div>
-    ${x.agendaId ? `<div class="note">${x.status==='vervallen' ? 'Deze dienst staat niet meer in je werkagenda. Laat hem staan, dan telt hij mee bij Uitgevallen (Maand → Werk). Verwijderen haalt hem daar ook weg.'
+    ${x.agendaId ? `<div class="note">${x.status==='vervallen' ? 'Deze dienst staat niet meer in je werkagenda. Laat hem staan, dan telt hij mee bij Uitgevallen (Maand → Werk), of als verplaatst als je die dag een andere dienst hebt. Verwijderen haalt hem daar ook weg.'
       : 'Komt uit je werkagenda. Zolang hij op Gepland staat, volgen de tijden de agenda. Past je werk de agenda na de dienst aan, dan worden dat je gewerkte uren, ook als hij al op Gewerkt staat. Vul je zelf andere tijden in en zet je hem op Gewerkt, dan blijven die staan.'}</div>` : ''}
     ${x.planBegin && planVan(x) ? `<div class="note">Ingepland was ${planVan(x).begin}–${planVan(x).eind} (${u(nettoU(planVan(x)))} u netto).</div>` : ''}
     <button class="btn" id="sOk">Opslaan</button>
@@ -2720,13 +2727,14 @@ function verschilKaart(){
     return d.length ? `<br><span class="sub">${d.map(t => `<span style="white-space:nowrap">${t}</span>`).join(' · ')}</span>` : ''; };
   const noten = [];
   if (v.open.length) noten.push(`${n(v.open, 'dienst staat', 'diensten staan')} nog niet op Gewerkt en ${v.open.length === 1 ? 'telt' : 'tellen'} nog niet mee.`);
+  if (v.verplaatst.length) noten.push(`Verplaatst naar een andere dienst op dezelfde dag: ${v.verplaatst.map(x => dagKort(x.datum)).join(', ')}. Telt niet als uitgevallen.`);
   if (v.onbekend.length) noten.push(`Van ${n(v.onbekend, 'gewerkte dienst', 'gewerkte diensten')} is de planning niet bekend (${v.onbekend.map(x => dagKort(x.datum)).join(', ')}): niet meegeteld.`);
   const tabel = !v.rijen.length ? '<div class="empty">Nog geen gewerkte diensten om te vergelijken.</div>' : `<div class="tabelwrap"><table>
       <tr><th>Dienst</th><th>Ingepland</th><th>Gewerkt</th><th>Verschil</th></tr>
       ${v.rijen.map(r => `<tr><td style="white-space:normal">${dagKort(r.x.datum)}${uitleg(r)}</td><td>${u(r.plan)}</td><td>${u(r.werk)}</td><td>${pm(r.verschil)}</td></tr>`).join('')}
       <tr><td style="white-space:normal"><b>Totaal</b>${uitleg(v)}</td><td><b>${u(v.plan)}</b></td><td><b>${u(v.werk)}</b></td><td><b>${pm(v.verschil)}</b></td></tr></table></div>`;
   // uitgevallen diensten apart: die horen niet bij 'eerder klaar of langer gebleven'
-  const jaar = ym.slice(0, 4), ditJaar = D.diensten.filter(x => x.status === 'vervallen' && x.datum.startsWith(jaar + '-'));
+  const jaar = ym.slice(0, 4), ditJaar = D.diensten.filter(x => isUitgevallen(x) && x.datum.startsWith(jaar + '-'));
   const uitval = !ditJaar.length ? '' : `<div class="tabelwrap"><table style="margin-top:14px">
       <tr><th>Uitgevallen</th><th>Ingepland</th></tr>
       ${v.vervallen.map(x => `<tr><td>${dagKort(x.datum)} <span class="sub">${x.begin}–${x.eind}</span></td><td>${u(nettoU(x))}</td></tr>`).join('')}
