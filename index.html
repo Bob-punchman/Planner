@@ -359,6 +359,12 @@
   .ag .vink{flex:none}
   .nu-tag{font-size:11px;background:var(--accent);color:var(--bg);border-radius:6px;padding:1px 5px;margin-right:4px}
   .taak .vink{width:28px;height:28px;font-size:14px}
+  .taak.urgent .sub.laat{color:var(--warn);font-weight:600}
+  .taakmeld{display:flex;gap:10px;align-items:center}
+  .taakmeld .btn{width:auto;flex:none}
+  .dagvink{margin:8px 0 10px}
+  .dagvink .chip{color:var(--muted)}
+  .dagvink .chip.on{background:var(--ok-soft);color:var(--ok);border-color:transparent}
   .taak.klaar .tnaam{text-decoration:line-through;color:var(--muted)}
   .taak.later{opacity:.55}
   .vakgroep{padding:6px 0 4px;border-bottom:1px solid var(--line)}
@@ -399,7 +405,7 @@
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
 // Verhoog bij elke wijziging (jjjj.mm.dd, eventueel met -2, -3 als er op één dag meer updates zijn).
-const APP_VERSIE = '2026.12.20-3';
+const APP_VERSIE = '2026.12.20-7';
 const SERVER_MIN = '2026.11.30-1';    // deze app verwacht minstens deze Code.gs-versie (rooster, lessen verbergen, extra agenda, gat tussen lessen, reistijd, taken na vaste tijd, basisweek, voorbereiding per les)
 
 // ================= data & helpers =================
@@ -550,9 +556,9 @@ function lokaal(fn, a){             // laat de wijziging meteen zien, ook zonder
     const oud = d.dagen.find(x => x.datum === a.datum) || {};
     const w = k => !a.velden || a.velden.includes(k) ? a[k] : oud[k];
     const r = {datum:a.datum, gamen:Number(w('gamen'))||0, sport:!!w('sport'), notitie:w('notitie')||'', coderen:Number(w('coderen'))||0,
-               slaap:Number(w('slaap'))||0, bedtijd:w('bedtijd')||'', opstaan:w('opstaan')||''};
+               slaap:Number(w('slaap'))||0, bedtijd:w('bedtijd')||'', opstaan:w('opstaan')||'', vinkjes:w('vinkjes')||'', uitbed:w('uitbed')||''};
     d.dagen = d.dagen.filter(x => x.datum !== a.datum);
-    if (r.gamen || r.sport || r.notitie || r.coderen || r.slaap || r.bedtijd || r.opstaan) d.dagen.push(r);
+    if (r.gamen || r.sport || r.notitie || r.coderen || r.slaap || r.bedtijd || r.opstaan || r.vinkjes || r.uitbed) d.dagen.push(r);
     const vakken = Object.keys(a.studie || {});
     d.studie = d.studie.filter(x => !(x.datum === a.datum && vakken.includes(x.vak)));
     vakken.forEach(v => { if (Number(a.studie[v]) > 0) d.studie.push({id:a.datum+'|'+v, datum:a.datum, vak:v, uren:Number(a.studie[v])}); });
@@ -1230,7 +1236,7 @@ function weekStats(ma){
   const dagen = [...Array(7)].map((_,i) => {
     const s = plus(ma,i), r = D.dagen.find(x=>x.datum===s) || {}, ds = dienstenOp(s), st = studieOp(s);
     Object.keys(st).forEach(v => perVak[v] = (perVak[v]||0) + st[v]);
-    return { s, studie:Object.values(st).reduce((a,b)=>a+b,0), gamen:r.gamen||0, sport:!!r.sport, coderen:r.coderen||0, slaap:r.slaap||0, bedtijd:r.bedtijd||'', notitie:String(r.notitie||'').trim(),
+    return { s, studie:Object.values(st).reduce((a,b)=>a+b,0), gamen:r.gamen||0, sport:!!r.sport, coderen:r.coderen||0, slaap:r.slaap||0, bedtijd:r.bedtijd||'', opstaan:r.opstaan||'', uitbed:r.uitbed||'', notitie:String(r.notitie||'').trim(),
              werk: ds.reduce((t,x)=>t+nettoU(x),0),
              les: w && w.lessen && !w.buiten ? w.lessen.filter(l=>l.datum===s).reduce((t,l)=>t+l.uren,0) : null,
              laat: ds.some(isLaat), vakantie: vakantieOp(s), uitje: uitjeOp(s) };
@@ -1475,7 +1481,7 @@ function opgeslagenInv(dag){
   const r = D.dagen.find(x=>x.datum===dag);
   const studie = {}; D.vakken.forEach(v => studie[v.vak] = 0); Object.assign(studie, studieOp(dag));
   return { dag, studie, gamen:r?r.gamen:0, sport:r?r.sport:false, notitie:r?(r.notitie||''):'', coderen:r?(r.coderen||0):0, slaap:r?(r.slaap||0):0,
-          bedtijd:r?(tijdOfLeeg(r.bedtijd)):'', opstaan:r?(tijdOfLeeg(r.opstaan)):'', wakker: r ? wakkerUit(r) : 0 };
+          bedtijd:r?(tijdOfLeeg(r.bedtijd)):'', opstaan:r?(tijdOfLeeg(r.opstaan)):'', wakker: r ? wakkerUit(r) : 0, vinkjes: r ? (r.vinkjes||'') : '', uitbed: r ? tijdOfLeeg(r.uitbed) : '' };
 }
 /**
  * 's Nachts wakker geweest (minuten). Wordt niet apart opgeslagen: het is het verschil tussen
@@ -1493,8 +1499,26 @@ function minutenUit(v){
   const m = s.match(/^(\d{1,2}):(\d{2})$/); if (m) return +m[1] * 60 + +m[2];
   const n = Math.round(num(s)); return isNaN(n) || n < 0 ? 0 : n;
 }
+// ---- Uit bed (sinds 2026.12.20-7): hoe lang bleef je na het wakker worden nog liggen? ----
+const uitBedKan = () => !!(D && versieMin(D.versie, '2026.12.20-5'));
+/** Minuten tussen wakker en uit bed, of null als een van de twee mist of de volgorde niet kan (meer dan 12 uur ertussen). */
+function ligMinuten(op, uit){
+  op = tijdOfLeeg(op); uit = tijdOfLeeg(uit); if (!op || !uit) return null;
+  const m = (mins(uit) - mins(op) + 1440) % 1440;
+  return m > 720 ? null : m;
+}
+/** Week: gemiddeld en de langste dag, of null als er niets is ingevuld. */
+function ligWeek(ws){
+  const l = ws.dagen.map(d => ({ s: d.s, m: ligMinuten(d.opstaan, d.uitbed) })).filter(x => x.m !== null);
+  if (!l.length) return null;
+  return { gem: l.reduce((t, x) => t + x.m, 0) / l.length, n: l.length, max: l.reduce((a, b) => b.m > a.m ? b : a) };
+}
 /** Tekst onder de slaaptijden. */
 function slaapTekst(){
+  const m = ligMinuten(inv.opstaan, inv.uitbed);
+  return slaapUurTekst() + (!inv.opstaan || !inv.uitbed ? '' : m === null ? ' · Uit bed ligt vóór wakker: klopt dat?' : m ? ` · na het wakker worden nog ${uMin(m / 60)} in bed` : ' · meteen eruit');
+}
+function slaapUurTekst(){
   if (!(inv.bedtijd && inv.opstaan)) return inv.slaap ? uMin(inv.slaap) + ' slaap (zonder tijden ingevuld)' : 'Vul beide tijden in, dan rekent de app je slaap uit.';
   return '= ' + uMin(inv.slaap) + ' slaap' + (inv.wakker ? ` (${uMin(slaapUren(inv.bedtijd, inv.opstaan))} in bed − ${uMin(inv.wakker / 60)} wakker)` : '');
 }
@@ -1513,7 +1537,7 @@ function verversInv(){ if (inv && !viesDag() && !bezig()) laadInv(); }
  * Geeft { velden, vakken }. "'s Nachts wakker" wordt niet apart bewaard maar zit in slaap, dus telt als slaap.
  * Geen bruikbare basis (andere dag)? Dan alles, zoals vroeger.
  */
-const DAG_VELDEN = ['gamen', 'sport', 'notitie', 'coderen', 'slaap', 'bedtijd', 'opstaan'];
+const DAG_VELDEN = ['gamen', 'sport', 'notitie', 'coderen', 'slaap', 'bedtijd', 'opstaan', 'vinkjes', 'uitbed'];
 function dagVerschil(nieuw, basis){
   let b = basis;
   if (typeof b === 'string') { try { b = b ? JSON.parse(b) : null; } catch(e) { b = null; } }
@@ -1529,7 +1553,36 @@ function dagPayload(){
   const v = dagVerschil(inv, invBasis), studie = {};
   v.vakken.forEach(k => studie[k] = inv.studie[k]);
   return {datum:inv.dag, studie, velden:v.velden, gamen:inv.gamen, sport:inv.sport, notitie:inv.notitie,
-          coderen:inv.coderen, slaap:inv.slaap, bedtijd:inv.bedtijd, opstaan:inv.opstaan};
+          coderen:inv.coderen, slaap:inv.slaap, bedtijd:inv.bedtijd, opstaan:inv.opstaan, vinkjes:inv.vinkjes, uitbed:inv.uitbed};
+}
+// ---- Dagvinkjes (sinds 2026.12.20-6): dingen die je op een dag wel of niet deed, zonder tijd (bijv. Ontbijt, Lunch, Avondeten) ----
+// Namen: instelling dagVinkjes (gescheiden door |). Per dag bewaart de sheet de namen die je aantikte, ook met | ertussen.
+const vinkKan = () => !!(D && versieMin(D.versie, '2026.12.20-4'));
+const vinkLijst = tekst => String(tekst || '').split('|').map(x => x.trim()).filter(Boolean);
+const vinkNamen = () => vinkKan() ? vinkLijst(I().dagVinkjes) : [];
+/** De knoppen bovenaan Vandaag. Ook op een eerdere dag (achteraf invullen), niet op een dag die nog moet komen. */
+function dagVinkRij(){
+  const namen = vinkNamen(); if (!namen.length || dag > vandaag()) return '';
+  const aan = vinkLijst(inv.vinkjes);
+  return `<div class="chips dagvink">${namen.map((v, n) => `<button class="chip ${aan.includes(v) ? 'on' : ''}" data-dvink="${n}" aria-pressed="${aan.includes(v)}">${aan.includes(v) ? '✓' : '○'} ${esc(v)}</button>`).join('')}</div>`;
+}
+/**
+ * Dagvinkjes van week ma als tekst: "Ontbijt 4/5 (niet: di) · Lunch 5/5 · niets aangetikt op za", of '' als er niets is.
+ * Telt alleen dagen waarop je iets aantikte: een dag zonder vinkjes is vergeten invullen, niet "niets gegeten".
+ * Vandaag is nog bezig, dus wat nu nog open staat is niet gemist.
+ */
+function vinkWeekTekst(ma){
+  const namen = vinkNamen(), nu = vandaag(); if (!namen.length) return '';
+  const per = {}; D.dagen.forEach(r => { const l = vinkLijst(r.vinkjes).filter(v => namen.includes(v)); if (l.length) per[r.datum] = l; });
+  const week = [...Array(7)].map((_, k) => plus(ma, k)).filter(s => s <= nu), wd = s => DAGEN[dt(s).getDay()];
+  if (!week.some(s => per[s])) return '';
+  const eerste = Object.keys(per).sort()[0];
+  const delen = namen.map(v => {
+    const wel = week.filter(s => per[s] && per[s].includes(v)), niet = week.filter(s => s < nu && per[s] && !per[s].includes(v));
+    return `${v} ${wel.length}/${wel.length + niet.length}` + (niet.length ? ` (niet: ${niet.map(wd).join(', ')})` : '');
+  });
+  const leeg = week.filter(s => s < nu && s > eerste && !per[s]);
+  return delen.join(' · ') + (leeg.length ? ` · niets aangetikt op ${leeg.map(wd).join(', ')}` : '');
 }
 const vakNamen = () => Object.keys(inv.studie);
 const LOS = ['gamen', 'coderen', 'slaap'];
@@ -1557,6 +1610,28 @@ function stepper(k, label){
   return `<div class="row line"><div class="grow">${label}</div><div class="step">
     <button data-k="${k}" data-d="-0.5" aria-label="minder">−</button><span class="sv" data-typ="${k}" style="cursor:pointer;text-decoration:underline dotted">${uMin(invGet(k))}</span>
     <button data-k="${k}" data-d="0.5" aria-label="meer">+</button></div></div>`;
+}
+/**
+ * Balk bovenaan Vandaag voor taken "na vaste tijd" die bijna moeten (blauw) of vandaag/te laat zijn (rood).
+ * Staat bewust buiten de indeelbare kaarten: in de kaart Agenda stond hij onderaan (of verborgen) en viel hij niet op.
+ */
+function taakMeldingen(){
+  const nu = vandaag();
+  return (D.taken || []).filter(t => interval(t)).map(t => ({ t, st: taakStand(t, nu) }))
+    .filter(x => x.st && !x.st.klaar && !x.st.later && x.st.volgende).sort((a, b) => a.st.dagen - b.st.dagen)
+    .map(x => `<div class="${x.st.dagen <= 0 ? 'alert' : 'infobox'} taakmeld"><div class="grow">🔁 <b>${esc(x.t.wat)}</b> · ${intervalTekst(x.st)}</div>
+      <button class="btn sec small" data-tvink="${x.t.id}">Gedaan ✓</button></div>`).join('');
+}
+/**
+ * Eén regel op Vandaag met hoeveel gewone taken er nog open staan (deze week / deze maand); tik = naar de lijst in Rooster.
+ * Taken "na vaste tijd" tellen niet mee: die hebben hun eigen balk (taakMeldingen). Niets open = geen regel.
+ */
+function takenRegel(){
+  const open = lijst => takenVan(lijst, vandaag()).filter(x => !x.st.klaar && !x.st.iv).length;
+  const w = open('week'), m = open('maand');
+  if (!w && !m) return '';
+  const tekst = [w ? w + ' deze week' : '', m ? m + ' deze maand' : ''].filter(Boolean).join(' · ');
+  return `<button class="btn ghost small" id="vTaken" style="display:block;width:100%;text-align:left">☐ Taken open: ${tekst} →</button>`;
 }
 function renderVandaag(){
   if (!inv || inv.dag!==dag) laadInv();
@@ -1594,8 +1669,10 @@ function renderVandaag(){
     agenda.length = 0;
     agenda.push(...heel, ...bezig.map(a => Object.assign({}, a, { html: a.html.replace('<span class="tijd">', '<span class="tijd"><b class="nu-tag">nu</b> ') })), ...straks);
   }
-  // terugkerende taken (na vaste tijd) die bijna moeten, te laat zijn of vandaag gedaan: bovenaan
+  // terugkerende taken (na vaste tijd) die bijna moeten, te laat zijn of vandaag gedaan: bovenaan.
+  // Op vandaag staan de open taken al in de balk bovenaan (taakMeldingen), dus hier alleen nog wat gedaan is of nooit afgevinkt
   const ivTaken = (D.taken || []).filter(t => interval(t)).map(t => ({ t, st: taakStand(t, dag) })).filter(x => x.st && !x.st.later)
+    .filter(x => !isVandaag || x.st.klaar || !x.st.volgende)
     .map(x => ({t:'', html: `<div class="ag dl taak ${x.st.klaar ? 'klaar' : ''} ${x.st.volgende && x.st.dagen < 0 ? 'urgent' : ''}"><button class="vink" data-tvink="${x.t.id}" aria-label="gedaan">${x.st.klaar ? '✓' : ''}</button>
       <span class="grow"><span class="tnaam">${esc(x.t.wat)}</span> <span class="sub">${intervalTekst(x.st)}</span></span></div>`}));
   agenda.unshift(...ivTaken);
@@ -1608,6 +1685,8 @@ function renderVandaag(){
       <input type="date" id="dDatum" value="${dag}" style="flex:1">
       <button class="nb" id="dNext" aria-label="volgende dag">›</button></div>
     ${isVandaag ? '' : '<button class="btn ghost" id="dNu" style="padding:6px">Terug naar vandaag</button>'}
+    ${isVandaag ? taakMeldingen() + takenRegel() : ''}
+    ${dagVinkRij()}
     ${gister.length ? `<div class="alert">Late dienst gisteren (tot ${gister[gister.length-1].eind}): vandaag geen zwaar studieblok en geen vroege sportschool.</div>` : ''}
     ${(d => toetsBanner(d.modus, d, 'vandaag') + vrijBanner(d, 'vandaag'))(dagDoel(dag))}
     ${indelingHtml('vandaag', [
@@ -1638,6 +1717,8 @@ function renderVandaag(){
         <input type="time" id="vBed" value="${inv.bedtijd}" style="width:150px"></div>
       <div class="row line"><div class="grow">Wakker geworden</div>
         <input type="time" id="vOp" value="${inv.opstaan}" style="width:150px"></div>
+      ${uitBedKan() ? `<div class="row line"><div class="grow">Uit bed</div>
+        <input type="time" id="vUit" value="${inv.uitbed}" style="width:150px"></div>` : ''}
       <div class="row line" id="vWakkerRij" style="${inv.wakker || toonWakker ? '' : 'display:none'}"><div class="grow">'s Nachts wakker geweest <span class="sub">(minuten)</span></div>
         <input id="vWakker" inputmode="numeric" placeholder="0" value="${inv.wakker || ''}" style="width:90px;text-align:right"></div>
       <div class="note" id="vSlaap">${slaapTekst()}</div>
@@ -1667,6 +1748,10 @@ function renderVandaag(){
   document.querySelectorAll('#main [data-blok]').forEach(el => el.onclick = () => openBlok(blokken().find(b => b.id === el.dataset.blok)));
   document.querySelectorAll('#main [data-tvink]').forEach(b => b.onclick = () => vinkTaak((D.taken || []).find(t => t.id === b.dataset.tvink)));
   document.querySelectorAll('#main [data-bvink]').forEach(k => k.onclick = e => { e.stopPropagation(); vinkBlokVraag(blokken().find(b => b.id === k.dataset.bvink)); });
+  if ($('#vTaken')) $('#vTaken').onclick = () => verlaat(() => {
+    view = 'rooster'; rd = vandaag(); render();
+    const el = document.querySelector('[data-tnieuw="week"]'); if (el) el.closest('.todo-kol').scrollIntoView({ block: 'start' });
+  }, () => render());
   if ($('#agHeleDag')) $('#agHeleDag').onclick = () => { view = 'rooster'; rd = dag; render(); window.scrollTo(0, 0); };
   if ($('#tNiet')) $('#tNiet').onclick = async () => {
     const k = $('#tNiet'); if (!k.dataset.zeker) { k.dataset.zeker = 1; k.textContent = 'Zeker? Tik nog een keer'; return; }
@@ -1679,6 +1764,10 @@ function renderVandaag(){
   if ($('#dNu')) $('#dNu').onclick = () => naar(vandaag());
   document.querySelectorAll('.step button').forEach(b => b.onclick = () => {
     invSet(b.dataset.k, Math.max(0, Math.round((invGet(b.dataset.k) + Number(b.dataset.d))*2)/2)); renderVandaag(); planAuto(); });
+  document.querySelectorAll('[data-dvink]').forEach(b => b.onclick = () => {
+    const v = vinkNamen()[+b.dataset.dvink], l = vinkLijst(inv.vinkjes);
+    inv.vinkjes = (l.includes(v) ? l.filter(x => x !== v) : l.concat([v])).join('|');
+    tril(); renderVandaag(); planAuto(); });
   document.querySelectorAll('#vSport button').forEach(b => b.onclick = () => { inv.sport = b.dataset.v==='1'; renderVandaag(); planAuto(); });
   document.querySelectorAll('[data-typ]').forEach(el => el.onclick = () => {
     const k = el.dataset.typ, oud = invGet(k), mi = Math.round(oud*60);
@@ -1704,12 +1793,13 @@ function renderVandaag(){
   const slaapBij = () => {   // alleen de regel eronder bijwerken, zodat je niet uit het veld springt
     const ok = t => /^\d{2}:\d{2}$/.test(t);
     inv.bedtijd = ok($('#vBed').value) ? $('#vBed').value : ''; inv.opstaan = ok($('#vOp').value) ? $('#vOp').value : '';
+    if ($('#vUit')) inv.uitbed = ok($('#vUit').value) ? $('#vUit').value : '';
     inv.wakker = minutenUit($('#vWakker').value);
     if (inv.bedtijd && inv.opstaan) inv.slaap = Math.max(0, Math.round((slaapUren(inv.bedtijd, inv.opstaan) - inv.wakker / 60) * 100) / 100);
     $('#vSlaap').textContent = slaapTekst();
     planAuto();
   };
-  $('#vBed').oninput = slaapBij; $('#vOp').oninput = slaapBij; $('#vWakker').oninput = slaapBij;
+  $('#vBed').oninput = slaapBij; $('#vOp').oninput = slaapBij; if ($('#vUit')) $('#vUit').oninput = slaapBij; $('#vWakker').oninput = slaapBij;
   if ($('#vWakkerAan')) $('#vWakkerAan').onclick = () => {
     toonWakker = true; $('#vWakkerRij').style.display = ''; $('#vWakkerAan').remove(); $('#vWakker').focus(); };
 }
@@ -2838,7 +2928,10 @@ function weekTekst(ws, ma = wk, r = refl){
     klaarTekst(ma) ? 'Klaar gemeld: ' + klaarTekst(ma) : '',
     ws.plan.dagen.some(d => d.allesKlaar) ? 'Dagen met alles klaar: ' + ws.plan.dagen.filter(d => d.allesKlaar).map(d => dagKort(d.s)).join(', ') : '',
     `Coderen (leerlijn): ${uMin(ws.coderen)} (doel ${uD(ws.codeDoel)})`,
+    vinkWeekTekst(ma) ? 'Dagvinkjes: ' + vinkWeekTekst(ma) : '',
     ws.slaapGem !== null ? `Slaap: gemiddeld ${uMin(ws.slaapGem)} per nacht (${ws.slaapN} nachten ingevuld)` + (ws.bedGem!==null ? `, gemiddeld naar bed om ${uurTekst(ws.bedGem)}` : '') : '',
+    (l => l ? `Wakker → uit bed: gemiddeld ${uMin(l.gem / 60)} (${l.n} ${l.n === 1 ? 'dag' : 'dagen'} ingevuld), langst ${uMin(l.max.m / 60)} op ${dagKort(l.max.s)}` : '')(ligWeek(ws)),
+    tijdverdelingTekst(ma),
     `${W()}: ${u(ws.werk)} u deze week · ${ymNaam(ma.slice(0,7))} totaal ${u(mi.tot)} u (doel ${mi.doel})`,
     ws.les!==null ? `Lessen: ${u(ws.les)} u` : '',
     roosterTekst(ma),
@@ -2847,6 +2940,54 @@ function weekTekst(ws, ma = wk, r = refl){
     `Wat kan beter: ${r.beter || '-'}`,
     `Focus volgende week: ${r.focus || '-'}`,
   ].filter(Boolean).join('\n');
+}
+// ================= TIJDVERDELING PER DAG (sinds 2026.12.20-7) =================
+// Hoeveel van de tijd dat je wakker was is vastgelegd? De rest heet "niet vastgelegd": alleen om te zien, niet om op te vullen.
+/**
+ * Dag s: { delen: [[naam, uren]], wakker, rest, reden }. wakker = van wakker worden tot naar bed (de bedtijd staat bij de
+ * volgende dag); niet ingevuld = je actieve dag (⚙︎). Wat een begin en eind heeft, telt bij overlap maar één keer.
+ * rest = null als je het niet eerlijk kunt zeggen (vandaag nog bezig, lessen onbekend, hele dag weg); reden zegt waarom.
+ */
+function tijdverdeling(s){
+  const r = D.dagen.find(x => x.datum === s) || {}, morgen = D.dagen.find(x => x.datum === plus(s, 1)) || {}, act = actieveDag();
+  const op = tijdOfLeeg(r.opstaan), bed = tijdOfLeeg(morgen.bedtijd);
+  const van = op ? mins(op) : act.a; let tot = bed ? Math.round(bedUur(bed) * 60) : act.b; if (tot <= van) tot = act.b;
+  // lengte in uren van tijdvakken samen, alleen binnen de tijd dat je wakker was; overlap telt één keer
+  const lengte = lijst => { let som = 0, eind = van;
+    lijst.slice().sort((p, q) => p.b - q.b).forEach(x => { const b = Math.max(x.b, eind), e = Math.min(x.e, tot); if (e > b) { som += e - b; eind = e; } });
+    return som / 60; };
+  const lo = lessenOp(s), lesBekend = !!(lo && lo.lessen && !lo.fout && !lo.buiten);
+  const vakken = [
+    ['lessen', lesBekend ? lo.lessen.map(minuten) : []],
+    [W().toLowerCase() === 'werk' ? 'werk' : W(), dienstenOp(s).map(minuten)],
+    ['afspraken', extraOp(s).filter(x => !x.heleDag && extraTeltMee(x.agenda)).map(minuten)],
+    ['reizen', reisOp(s).map(x => ({ b: x.b, e: x.e }))],
+    ['overig', tijdlijnOp(s, false).filter(x => !TELT_MEE.includes(x.soort)).map(minuten)],
+  ];
+  const los = [['studie', Object.values(studieOp(s)).reduce((a, b) => a + b, 0)], ['gamen', Number(r.gamen) || 0], ['coderen', Number(r.coderen) || 0]];
+  const delen = [vakken[0], vakken[1]].map(([n, l]) => [n, lengte(l)]).concat(los, vakken.slice(2).map(([n, l]) => [n, lengte(l)])).filter(x => x[1] > 0.01);
+  const wakker = (tot - van) / 60, vast = lengte([].concat(...vakken.map(x => x[1]))) + los.reduce((t, x) => t + x[1], 0);
+  const reden = s >= vandaag() ? 'nog bezig' : volWeg(s) ? 'weg' : !lesBekend ? 'lessen onbekend' : '';
+  return { delen, wakker, vast, rest: reden ? null : Math.max(0, wakker - vast), reden, geschat: !op || !bed };
+}
+/** Dagen van week ma t/m vandaag. Ouder dan 7 weken: leeg, want dan zijn de sessies niet meer geladen. */
+function tijdverdelingWeek(ma){
+  const nu = vandaag(); if (ma < plus(maandag(nu), -49)) return [];
+  return [...Array(7)].map((_, k) => plus(ma, k)).filter(s => s <= nu).map(s => Object.assign({ s }, tijdverdeling(s)));
+}
+const delenTekst = d => d.delen.map(([n, x]) => n + ' ' + uMin(x)).join(' · ') || 'niets';
+function tijdverdelingTekst(ma){
+  const l = tijdverdelingWeek(ma); if (!l.length) return '';
+  return 'Tijdverdeling per dag (wakker = van wakker tot naar bed, * = niet ingevuld dus geschat; werk is inclusief pauze):\n'
+    + l.map(d => `- ${dagKort(d.s)}: ` + (d.reden ? `${delenTekst(d)} (${d.reden})` : `wakker ${uMin(d.wakker)}${d.geschat ? '*' : ''} → ${delenTekst(d)} · niet vastgelegd ${uMin(d.rest)}`)).join('\n');
+}
+function tijdverdelingKaart(ma){
+  const l = tijdverdelingWeek(ma); if (!l.length) return '';
+  return `<h2>Tijdverdeling</h2><div class="card">${l.slice().reverse().map(d => `<div class="m"><div class="row"><div class="grow">${dagKort(d.s)}</div>
+      <div class="mv">${d.reden ? d.reden : uMin(d.rest) + ' niet vastgelegd'}</div></div>
+      ${d.reden ? '' : `<div class="meter"><i style="width:${d.wakker ? Math.min(100, d.vast / d.wakker * 100) : 0}%"></i></div>`}
+      <div class="sub">${esc(delenTekst(d))}${d.reden ? '' : ` · van ${uMin(d.wakker)}${d.geschat ? '*' : ''} wakker`}</div></div>`).join('')}
+    <div class="note">Wat je niet bijhoudt (eten, rusten) valt onder "niet vastgelegd"; dat hoef je niet op te vullen. Werk is inclusief pauze.${l.some(d => !d.reden && d.geschat) ? ' * = wakker of bedtijd niet ingevuld, dus gerekend met je actieve dag (⚙︎).' : ''}</div></div>`;
 }
 /** Rooster, takenlijsten en extra agenda's van week ma, voor het weekoverzicht (Kopieer weekoverzicht + Obsidian). */
 function roosterTekst(ma){
@@ -3480,10 +3621,12 @@ function renderWeek(){
       ${meter('<b>Zelfstudie</b>', ws.studie, ws.doel.studie, uMin(ws.studie)+' / '+uD(ws.doel.studie))}
       <div style="padding-left:12px;border-left:3px solid var(--line);margin:4px 0 10px">${vakMeters(ws)}</div>
       ${meter('Sportschool', ws.sport, ws.sportDoel, ws.sport+' / '+ws.sportDoel+'×')}
+      ${vinkWeekTekst(wk) ? `<div class="note">${esc(vinkWeekTekst(wk))}</div>` : ''}
       ${meter('Gamen (vrijgespeeld)', ws.gamen, Math.max(ws.verdiend, 0.01), uMin(ws.gamen)+' / '+uMin(ws.verdiend), true)}
       ${meter('Coderen', ws.coderen, ws.codeDoel, uMin(ws.coderen)+' / '+uD(ws.codeDoel))}
       <div class="row line" style="border-top:1px solid var(--line);margin-top:6px"><div class="grow">Slaap gemiddeld</div><div class="name">${ws.slaapGem===null?'–':uMin(ws.slaapGem)}</div></div>
       <div class="row line"><div class="grow">Gemiddeld naar bed</div><div class="name">${ws.bedGem===null?'–':uurTekst(ws.bedGem)}</div></div>
+      ${(l => l ? `<div class="row line"><div class="grow">Wakker → uit bed <span class="sub">langst ${uMin(l.max.m / 60)} (${DAGEN[dt(l.max.s).getDay()]})</span></div><div class="name">${uMin(l.gem / 60)}</div></div>` : '')(ligWeek(ws))}
       <div class="row line"><div class="grow">${esc(W())}</div><div class="name">${u(ws.werk)} u</div></div>
       <div class="row line"><div class="grow">Lessen (agenda)</div><div class="name">${ws.les===null?'…':u(ws.les)+' u'}</div></div>
       ${begonnen ? vergelijkVorige(wk, bezig ? dagenTot(wk, nu) + 1 : 7) : ''}
@@ -3508,6 +3651,7 @@ function renderWeek(){
       <div style="height:10px"></div>
       <button class="btn sec" id="rKopie">Kopieer weekoverzicht</button>
     </div>` },
+      { id: 'tijd', naam: 'Tijdverdeling', html: tijdverdelingKaart(wk) },
     ])}`;
   indelingKnoppen('week');
   $('#wPrev').onclick = () => verlaat(() => { wk = plus(wk,-7); renderWeek(); });
@@ -3737,6 +3881,9 @@ function openInstellingen(){
     ${kop('🙂 Jij')}
     <h2>Doelen per week</h2>
     ${veldenKaart(i, 'doelen')}
+    <h2>Dagvinkjes</h2>
+    <div class="card"><label class="f" style="margin-top:0">Wat wil je per dag aantikken?</label><input id="iVinkjes" value="${esc(vinkLijst(i.dagVinkjes).join(', '))}" placeholder="bijv. Ontbijt, Lunch, Avondeten" ${vinkKan() ? '' : 'disabled'}>
+      <div class="note">${vinkKan() ? 'Gescheiden door komma\'s, maximaal 5; leeg = uit. Ze staan bovenaan Vandaag. Verander je een naam, dan telt de app de oude vinkjes niet meer mee.' : 'Werkt zodra de nieuwe Code.gs online staat (⚙︎ → Versie).'}</div></div>
     <h2>Gametimer</h2>
     <div class="card">
       <label class="f" style="margin-top:0">Trillen als je vrije gametijd op is</label>
@@ -3768,6 +3915,7 @@ function openInstellingen(){
       <label class="f">Overslaan als er op dat moment iets in mijn Google Agenda staat</label>
       <div class="seg" id="iAfspraak"><button data-v="ja" class="${i.overslaanBijAfspraak==='ja'?'on':''}">Ja</button><button data-v="nee" class="${i.overslaanBijAfspraak!=='ja'?'on':''}">Nee</button></div>
       <div class="note">Tijdens of vlak voor een dienst krijg je geen herinnering om in te vullen; wat je dan mist, komt de volgende ochtend. Deadline-herinneringen komen altijd.</div>
+      <div class="note">Taken die je herhaalt "na vaste tijd" (bijv. beddengoed): een melding op de dag zelf, op hetzelfde tijdstip als "Op de dag van de deadline", en daarna om de 3 dagen tot je hem afvinkt. Niet als je dan weg bent.</div>
       <button class="btn sec" id="iPlan" style="margin-top:8px">Bekijk herinneringen van vandaag</button>
     </div>
     ${kop('⚙︎ App')}
@@ -3885,6 +4033,7 @@ function openInstellingen(){
       reisRegels: JSON.stringify([...document.querySelectorAll('.reisrow')].map(r => ({ tekst: r.querySelector('.rTekst').value.trim(),
         min: Math.max(0, Math.round(num(r.querySelector('.rMin').value) || 0)) })).filter(x => x.tekst && x.min)), werkAgenda: $('#iWerkAgenda').value.trim(),
       werkNaam: $('#iWerkNaam').value.trim() || 'Werk', werkTitelWeg: $('#iWerkTitel').value.trim(),
+      dagVinkjes: $('#iVinkjes').disabled ? undefined : [...new Set($('#iVinkjes').value.split(/[,|]/).map(x => x.trim()).filter(Boolean))].slice(0, 5).join('|'),
       vrijeAvonden: [...document.querySelectorAll('#iVrijeAvond button.on')].map(b => b.dataset.v).join(','),
       dienstenInAgenda: i.dienstenInAgenda}, keuze);
     for (const el of document.querySelectorAll('.sheet input[data-k]')) {
@@ -5739,10 +5888,10 @@ function takenVan(lijst, s){
 }
 function taakRij(x){
   const { t, st } = x;
-  const extra = [st.herhaal || st.iv ? '↻ ' + herhaalTekst(t) : '', st.iv ? intervalTekst(st) : '',
+  const laat = st.iv && !st.klaar && st.volgende && st.dagen < 0;
+  const extra = [st.herhaal || st.iv ? '↻ ' + herhaalTekst(t) : '', st.iv ? (laat ? `<span class="sub laat">${intervalTekst(st)}</span>` : intervalTekst(st)) : '',
     st.oud && !st.klaar ? (t.lijst === 'maand' ? 'van vorige maand' : 'van vorige week') : '']
     .filter(Boolean).join(' · ');
-  const laat = st.iv && !st.klaar && st.volgende && st.dagen < 0;
   return `<div class="dl taak ${st.klaar ? 'klaar' : ''} ${st.later ? 'later' : ''} ${laat ? 'urgent' : ''}"><button class="vink" data-tvink="${t.id}" aria-label="${st.klaar ? 'weer open' : 'klaar'}">${st.klaar ? '✓' : ''}</button>
     <div class="grow" data-taak="${t.id}" style="cursor:pointer"><div class="tnaam">${esc(t.wat)}</div>${extra ? `<div class="sub">${extra}</div>` : ''}</div></div>`;
 }
