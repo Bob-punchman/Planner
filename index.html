@@ -405,7 +405,7 @@
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
 // Verhoog bij elke wijziging (jjjj.mm.dd, eventueel met -2, -3 als er op één dag meer updates zijn).
-const APP_VERSIE = '2026.12.20-7';
+const APP_VERSIE = '2026.12.20-8';
 const SERVER_MIN = '2026.11.30-1';    // deze app verwacht minstens deze Code.gs-versie (rooster, lessen verbergen, extra agenda, gat tussen lessen, reistijd, taken na vaste tijd, basisweek, voorbereiding per les)
 
 // ================= data & helpers =================
@@ -1672,9 +1672,9 @@ function renderVandaag(){
   // terugkerende taken (na vaste tijd) die bijna moeten, te laat zijn of vandaag gedaan: bovenaan.
   // Op vandaag staan de open taken al in de balk bovenaan (taakMeldingen), dus hier alleen nog wat gedaan is of nooit afgevinkt
   const ivTaken = (D.taken || []).filter(t => interval(t)).map(t => ({ t, st: taakStand(t, dag) })).filter(x => x.st && !x.st.later)
-    .filter(x => !isVandaag || x.st.klaar || !x.st.volgende)
+    .filter(x => x.st.klaar || (isVandaag ? !x.st.volgende : x.st.volgende && x.st.dagen === 0))   // andere dag: alleen op de dag dat hij moet
     .map(x => ({t:'', html: `<div class="ag dl taak ${x.st.klaar ? 'klaar' : ''} ${x.st.volgende && x.st.dagen < 0 ? 'urgent' : ''}"><button class="vink" data-tvink="${x.t.id}" aria-label="gedaan">${x.st.klaar ? '✓' : ''}</button>
-      <span class="grow"><span class="tnaam">${esc(x.t.wat)}</span> <span class="sub">${intervalTekst(x.st)}</span></span></div>`}));
+      <span class="grow"><span class="tnaam">${esc(x.t.wat)}</span> <span class="sub">${!isVandaag && !x.st.klaar ? 'moet deze dag' : intervalTekst(x.st)}</span></span></div>`}));
   agenda.unshift(...ivTaken);
   const ws = weekStats(maandag(dag)), i = I();
   const komend = komendeTentamens(dag), t = komend[0];
@@ -5882,8 +5882,10 @@ function intervalTekst(st){
   if (d === 0) return 'vandaag';
   return `${-d} ${d === -1 ? 'dag' : 'dagen'} te laat`;
 }
+// Taken na vaste tijd altijd ten opzichte van vandaag, ook als je een andere week bekijkt (bugfix 2026.12.20-8):
+// keek je een week vooruit, dan stond er "2 dagen te laat" bij een taak die pas over 5 dagen moest.
 function takenVan(lijst, s){
-  return (D.taken || []).filter(t => t.lijst === lijst).map(t => ({ t, st: taakStand(t, s) })).filter(x => x.st)
+  return (D.taken || []).filter(t => t.lijst === lijst).map(t => ({ t, st: taakStand(t, interval(t) ? vandaag() : s) })).filter(x => x.st)
     .sort((a, b) => a.st.klaar - b.st.klaar || (a.st.later ? 1 : 0) - (b.st.later ? 1 : 0) || a.t.volgorde - b.t.volgorde);
 }
 function taakRij(x){
