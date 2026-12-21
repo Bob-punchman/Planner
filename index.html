@@ -405,7 +405,7 @@
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
 // Verhoog bij elke wijziging (jjjj.mm.dd, eventueel met -2, -3 als er op één dag meer updates zijn).
-const APP_VERSIE = '2026.12.20-8';
+const APP_VERSIE = '2026.12.21-1';
 const SERVER_MIN = '2026.11.30-1';    // deze app verwacht minstens deze Code.gs-versie (rooster, lessen verbergen, extra agenda, gat tussen lessen, reistijd, taken na vaste tijd, basisweek, voorbereiding per les)
 
 // ================= data & helpers =================
@@ -1305,6 +1305,7 @@ const gameOverUren = t => verstreken(t) / 36e5 - gameVandaag();
 setInterval(() => {
   if (!D || !D.timer) return;
   const t = D.timer, el = document.getElementById('tKlok'); if (el) el.textContent = klok(t);
+  wekkerTik(t);
   if (t.soort !== 'gamen') return;
   const over = gameOverUren(t), o = document.getElementById('tOver');
   if (o) o.textContent = over > 0 ? '+' + uMin(over) + ' voorschot' : uMin(-over) + ' vrije gametijd over';
@@ -1314,6 +1315,81 @@ setInterval(() => {
     achtergrondRender();
   }
 }, 1000);
+// ---------- wekker bij de timer (sinds 2026.12.21-1) ----------
+// t.wekker = gemeten tijd (ms, zonder pauzes) waarop je een seintje wilt. De timer loopt daarna gewoon door.
+// De server zet hem ook in je agenda "Planner", zodat je telefoon een melding geeft als de app dicht is.
+const WK_KEY = 'planner-wekker';                         // { start, wekker, door }: welke wekker op dit apparaat al afging
+const WEKKERS = [15, 30, 45, 60];                        // keuzes in minuten
+let wekkerKeus = 0;                                      // gekozen vóór het starten (minuten, 0 = geen); geldt voor één timer
+const wekkerKan = () => !!(D && versieMin(D.versie, '2026.12.21-1'));
+const wekkerRest = t => t.wekker - verstreken(t);        // ms tot de wekker (negatief = al geweest)
+const wekkerGezien = t => { const g = opslag.get(WK_KEY) || {}; return g.start === t.start && g.wekker === t.wekker ? g : null; };
+/** Elke seconde: aftellen op het scherm, en één keer een seintje als de tijd om is. */
+function wekkerTik(t){
+  if (!t.wekker) return;
+  const rest = wekkerRest(t), el = document.getElementById('tWekRest');
+  if (el && rest > 0) el.textContent = wekkerTekst(t);
+  if (rest > 0 || t.pauzeStart || wekkerGezien(t)) return;
+  opslag.set(WK_KEY, { start: t.start, wekker: t.wekker, door: false });
+  if (I().trillen !== 'uit') { try { navigator.vibrate && navigator.vibrate([400, 150, 400, 150, 400]); } catch(e){} }
+  toast('⏰ ' + uMin(t.wekker / 36e5) + ' voorbij: ' + timerNaam(t));
+  achtergrondRender();
+}
+/** "Wekker om 10:32 · nog 29 min" (gepauzeerd: alleen wat er nog over is, want het tijdstip schuift op). */
+function wekkerTekst(t){
+  const rest = wekkerRest(t), nog = 'nog ' + Math.max(1, Math.ceil(rest / 6e4)) + ' min', om = new Date(Date.now() + rest);
+  return t.pauzeStart ? '⏰ Wekker: ' + nog + ' (na de pauze)' : '⏰ Wekker om ' + pad(om.getHours()) + ':' + pad(om.getMinutes()) + ' · ' + nog;
+}
+/** Keuze vóór het starten: Geen / 15 / 30 / 45 / 60 / Eigen. */
+function wekkerKeuze(){
+  if (!wekkerKan()) return '';
+  const eigen = wekkerKeus && !WEKKERS.includes(wekkerKeus);
+  return `<div class="sub" style="margin-bottom:6px">⏰ Wekker (minuten)</div><div class="seg small" id="tWek" style="margin-bottom:12px">
+    ${[0].concat(WEKKERS).map(m => `<button data-v="${m}" class="${wekkerKeus === m ? 'on' : ''}" style="padding:6px 4px">${m || 'Geen'}</button>`).join('')}
+    <button data-v="eigen" class="${eigen ? 'on' : ''}" style="padding:6px 4px">${eigen ? wekkerKeus : 'Eigen'}</button></div>`;
+}
+/** Regel onder een lopende timer: aftellen, of het seintje met wat je nu wilt doen. */
+function wekkerRegel(t){
+  if (!wekkerKan()) return '';
+  if (t.wekker && wekkerRest(t) <= 0 && !(wekkerGezien(t) || {}).door)
+    return `<div class="alert">⏰ ${uMin(t.wekker / 36e5)} voorbij.
+      <div class="row" style="margin-top:8px;flex-wrap:wrap"><button class="btn small" id="tWStop">■ Stop timer</button>
+      <button class="btn small sec" id="tWMeer">+15 min</button><button class="btn small sec" id="tWDoor">Doorgaan</button></div></div>`;
+  if (t.wekker && wekkerRest(t) > 0)
+    return `<div class="row" style="margin-top:8px"><div class="sub grow" id="tWekRest">${wekkerTekst(t)}</div><button class="btn small sec" id="tWZet">Wijzig</button></div>
+      ${!t.wekkerId && !t.pauzeStart && !timerBezig ? '<div class="note">Agendamelding niet gelukt: de wekker werkt alleen als de app open is.</div>' : ''}`;
+  return '<button class="btn small sec" id="tWZet" style="margin-top:8px">⏰ Wekker zetten</button>';
+}
+/** Wekker van de lopende timer: over zoveel minuten vanaf nu (0 = uit). */
+function zetWekkerOver(min, knop){
+  const t = D.timer; if (!t) return;
+  const w = min ? Math.round(verstreken(t) + min * 6e4) : 0, nieuw = Object.assign({}, t, { wekker: w });
+  delete nieuw.wekkerId;
+  timerActie(knop, nieuw, min ? 'Wekker over ' + uMin(min / 60) : 'Wekker uit', 'zetWekker', w, t.start);
+}
+/** Venster om minuten te kiezen. klaar(minuten) wordt aangeroepen na je keuze; uitKan = ook "Wekker uit" tonen. */
+function wekkerVenster(klaar, uitKan){
+  sheet(`<h3>⏰ Wekker</h3><div class="sub">Over hoeveel minuten wil je een seintje? De timer loopt daarna door tot je hem stopt.</div>
+    <div class="chips" style="margin-top:12px">${WEKKERS.map(m => `<button class="chip" data-wm="${m}">${m} min</button>`).join('')}</div>
+    <label class="f">Of zelf invullen (minuten)</label><input id="wMin" inputmode="numeric" placeholder="bijv. 20">
+    <div style="height:12px"></div><button class="btn" id="wOk">Zetten</button>${uitKan ? '<button class="btn ghost" id="wUit">Wekker uit</button>' : ''}`);
+  const kies = m => { closeSheet(); klaar(m); };
+  document.querySelectorAll('[data-wm]').forEach(b => b.onclick = () => kies(+b.dataset.wm));
+  $('#wOk').onclick = () => { const m = Math.round(num($('#wMin').value));
+    if (!(m >= 1 && m <= 600)) return toast('Vul 1 tot 600 minuten in'); kies(m); };
+  if ($('#wUit')) $('#wUit').onclick = () => kies(0);
+}
+function wekkerKnoppen(){
+  document.querySelectorAll('#tWek button').forEach(b => b.onclick = () => {
+    if (b.dataset.v === 'eigen') return wekkerVenster(m => { wekkerKeus = m; render(); }, false);
+    wekkerKeus = +b.dataset.v; render(); });
+  if ($('#tWZet')) $('#tWZet').onclick = () => wekkerVenster(m => zetWekkerOver(m, null), !!D.timer.wekker && wekkerRest(D.timer) > 0);
+  if ($('#tWStop')) $('#tWStop').onclick = () => $('#tStop').click();
+  if ($('#tWMeer')) $('#tWMeer').onclick = e => zetWekkerOver(15, e.currentTarget);
+  if ($('#tWDoor')) $('#tWDoor').onclick = () => { opslag.set(WK_KEY, { start: D.timer.start, wekker: D.timer.wekker, door: true }); render(); };
+  // gametijd op: bewust nog een half uur, met een seintje aan het eind
+  if ($('#tG30')) $('#tG30').onclick = e => { opslag.set(GM_KEY, { start: D.timer.start, door: true }); zetWekkerOver(30, e.currentTarget); };
+}
 const tril = () => { try { navigator.vibrate && navigator.vibrate(15); } catch(e){} };   // korte tik op Android
 /**
  * Studie die niet bij een vak hoort: open deadlines en komende tentamens waarvan het vak niet bij ⚙︎ → Vakken staat.
@@ -1354,15 +1430,16 @@ function timerHtml(){
       <button class="btn small sec" id="tPauze">${p ? '▶ Verder' : '⏸ Pauze'}</button>
       <button class="btn small" id="tStop">■ Stop</button></div>
       ${t.soort === 'gamen' && gameOverUren(t) > 0 && !(opslag.get(GM_KEY) || {}).door ? `<div class="alert">🎮 Je vrije gametijd van vandaag is op.
-        <div class="row" style="margin-top:8px"><button class="btn small" id="tGStop">■ Stop timer</button><button class="btn small sec" id="tGDoor">Nog even door</button></div></div>` : ''}
+        <div class="row" style="margin-top:8px;flex-wrap:wrap"><button class="btn small" id="tGStop">■ Stop timer</button>${wekkerKan() && !(t.wekker && wekkerRest(t) > 0) ? '<button class="btn small sec" id="tG30">⏰ Nog 30 min</button>' : ''}<button class="btn small sec" id="tGDoor">Nog even door</button></div></div>` : ''}
+      ${wekkerRegel(t)}
       <button class="btn ghost" id="tAnn" style="padding:6px;margin-top:4px">Timer annuleren</button></div>`; }
   const prive = privTimerKan() && opslag.get(TIMER_TAB_KEY) === 'prive';
   const schakel = privTimerKan() ? `<div class="seg small" id="tTab" style="margin-bottom:10px">
       <button data-v="school" class="${prive ? '' : 'on'}">🎓 School</button><button data-v="prive" class="${prive ? 'on' : ''}">🙂 Privé</button></div>` : '';
-  if (prive) return `<div class="card">${schakel}<div class="sub" style="margin-bottom:8px">Timer starten${timerBezig ? ' · opslaan…' : ''}</div><div class="chips">
+  if (prive) return `<div class="card">${schakel}${wekkerKeuze()}<div class="sub" style="margin-bottom:8px">Timer starten${timerBezig ? ' · opslaan…' : ''}</div><div class="chips">
     ${priveSoorten().map((x, i) => `<button class="chip${x.k === 'gamen' ? ' game' : x.k === 'coderen' ? ' code' : ''}" data-tp="${i}">▶ ${esc(x.emoji)} ${esc(x.naam)}</button>`).join('')}</div>
     <div class="note">Subcategorie kies je bij het stoppen.</div></div>`;
-  return `<div class="card">${schakel}<div class="sub" style="margin-bottom:8px">Timer starten${timerBezig ? ' · opslaan…' : ''}</div><div class="chips">
+  return `<div class="card">${schakel}${wekkerKeuze()}<div class="sub" style="margin-bottom:8px">Timer starten${timerBezig ? ' · opslaan…' : ''}</div><div class="chips">
     ${D.vakken.map(v=>`<button class="chip" data-tv="${esc(v.vak)}">▶ ${esc(v.vak)}</button>`).join('')}
     ${privTimerKan() ? '' : '<button class="chip game" data-tg="gamen">▶ Gamen</button><button class="chip code" data-tg="coderen">▶ Coderen</button>'}</div>
     ${(los => los.length ? `<div class="sub" style="margin:10px 0 6px">Ook studie (niet bij je vakken)</div><div class="chips">
@@ -1392,6 +1469,7 @@ function eerstStuderen(){
   return plan > 0.01 && gedaan < 0.01 ? plan : 0;
 }
 function timerKnoppen(){
+  wekkerKnoppen();
   const start = (soort, vak, knop) => {
     const plan = soort === 'gamen' ? eerstStuderen() : 0;
     if (!plan) return startNu(soort, vak, knop);
@@ -1409,7 +1487,10 @@ function timerKnoppen(){
     // gamen: agendamelding op het moment dat je vrije gametijd op is (server zet hem in je agenda "Planner")
     const meldOp = soort === 'gamen' && vrij > 1 / 60 ? nu + vrij * 36e5 : 0;
     const melding = soort === 'gamen' ? (vrij > 1 / 60 ? 'Gamen: ' + uMin(vrij) + ' vrij' : 'Let op: je vrije gametijd van vandaag is op') : 'Timer gestart: ' + timerNaam({ soort, vak });
-    timerActie(knop, {soort, vak, start: nu, pauzeMs: 0}, melding, 'startTimer', soort, vak, nu, meldOp); };
+    // wekker: alleen meesturen als je er een koos; daarna weer op Geen, zodat hij niet ongemerkt blijft staan
+    const wekker = wekkerKan() ? wekkerKeus * 6e4 : 0; wekkerKeus = 0;
+    const t = {soort, vak, start: nu, pauzeMs: 0}; if (wekker) t.wekker = wekker;
+    timerActie(knop, t, melding + (wekker ? ' · wekker over ' + uMin(wekker / 36e5) : ''), 'startTimer', soort, vak, nu, meldOp, ...(wekker ? [wekker] : [])); };
   document.querySelectorAll('[data-tv]').forEach(b => b.onclick = () => start('studie', b.dataset.tv, b));
   document.querySelectorAll('[data-tg]').forEach(g => g.onclick = () => start(g.dataset.tg, '', g));
   document.querySelectorAll('#tTab button').forEach(b => b.onclick = () => { opslag.set(TIMER_TAB_KEY, b.dataset.v); render(); });
@@ -3886,7 +3967,7 @@ function openInstellingen(){
       <div class="note">${vinkKan() ? 'Gescheiden door komma\'s, maximaal 5; leeg = uit. Ze staan bovenaan Vandaag. Verander je een naam, dan telt de app de oude vinkjes niet meer mee.' : 'Werkt zodra de nieuwe Code.gs online staat (⚙︎ → Versie).'}</div></div>
     <h2>Gametimer</h2>
     <div class="card">
-      <label class="f" style="margin-top:0">Trillen als je vrije gametijd op is</label>
+      <label class="f" style="margin-top:0">Trillen als je vrije gametijd op is of de wekker gaat</label>
       <div class="seg" id="iTril"><button data-v="aan" class="${i.trillen!=='uit'?'on':''}">Aan</button><button data-v="uit" class="${i.trillen==='uit'?'on':''}">Uit</button></div>
       <label class="f">Agendamelding als je gametijd op is</label>
       <div class="seg" id="iGameMeld"><button data-v="aan" class="${i.gameMelding!=='uit'?'on':''}">Aan</button><button data-v="uit" class="${i.gameMelding==='uit'?'on':''}">Uit</button></div>
