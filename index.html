@@ -44,7 +44,7 @@
   nav button.on{color:var(--accent);font-weight:600}
   .alleen-school{display:none}
   body.school .alleen-school{display:flex}
-  body.school nav [data-v="terugblik"]{display:none}
+  body.school nav [data-v="terugblik"],body.school nav [data-v="vakken"]{display:none}
   body.school button.schoolknop{display:block;border:1px solid var(--line);background:var(--field);color:var(--muted);border-radius:99px;padding:7px 14px;font:inherit;font-size:14px;cursor:pointer}
   body.school .gear,body.school #stickyHost,body.school [data-klaar],body.school [data-klaarweg],body.school .mini-knop,body.school [data-tnieuw],body.school .knop-scheid,body.school #iStart,
   body.school #rNieuw,body.school #rBasis,body.school #rKopie,body.school #rBasisEdit,body.school #rBasisBewaar,body.school #rVerborgen,
@@ -374,6 +374,21 @@
     font:inherit;font-size:15px;cursor:pointer;flex:none}
   .mini-knop:disabled{opacity:.35;cursor:default}
   @media (max-width: 899px){ .seg.small button{padding:6px 10px} }
+  /* Vakken */
+  .vkgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:12px;align-items:start;margin:10px 0}
+  .vkgrid .card{margin:0}
+  .vkkop{display:flex;gap:10px;align-items:flex-start;justify-content:space-between}
+  .vkkop .naam{font-size:19px;font-weight:700;overflow-wrap:anywhere}
+  .vkdagen{text-align:right;flex:none;font-size:13px;color:var(--muted);line-height:1.2}
+  .vkdagen b{display:block;font-size:28px;color:var(--ink);font-variant-numeric:tabular-nums;line-height:1}
+  .vkdagen.dichtbij b{color:var(--warn)}
+  .vktent{cursor:pointer;padding:4px 0}
+  .vkweken{display:flex;align-items:flex-end;gap:4px;height:44px;margin-top:8px;border-bottom:1px solid var(--line)}
+  .vkweken i{flex:1;background:var(--info);border-radius:3px 3px 0 0;min-height:0}
+  .vkweken i:last-child{opacity:.55}
+  .vkas{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin:2px 0 8px}
+  .vkgrid .card .todo-sub{margin-top:12px}
+  .vkgrid details{margin-top:4px}
   /* Terugblik */
   .tbwrap{display:grid;gap:0 18px;align-items:start}
   .tb{display:grid;grid-template-columns:26px repeat(7,minmax(0,1fr));background:var(--card);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;margin:10px 0}
@@ -421,6 +436,7 @@
   <button data-v="rooster"><span class="i">▦</span>Rooster</button>
   <button data-v="week"><span class="i">◷</span>Week</button>
   <button data-v="terugblik"><span class="i">◫</span>Terugblik</button>
+  <button data-v="vakken"><span class="i">▥</span>Vakken</button>
   <button data-v="maand"><span class="i">▤</span>Maand</button>
   <button data-v="trends"><span class="i">↗</span>Trends</button>
   <button data-v="school" class="alleen-school"><span class="i">≡</span>Overzicht</button>
@@ -431,7 +447,7 @@
 // Versie
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
-const APP_VERSIE = '2026.12.29-3';
+const APP_VERSIE = '2026.12.29-4';
 const SERVER_MIN = '2026.11.30-1';
 
 // Data & helpers
@@ -1176,7 +1192,7 @@ $('#gear').onclick = () => { instLaatste = null; openInstellingen(); };
 function render(){
   document.body.classList.toggle('school', schoolAan());
   if (view === 'diensten') { view = 'maand'; maandTab = 'diensten'; }
-  if (view === 'terugblik' && schoolAan()) view = 'week';
+  if (['terugblik', 'vakken'].includes(view) && schoolAan()) view = 'week';
   if (view !== 'rooster') VOORBEELD = null;
   if (view !== laatsteView) {
     if (!terugBezig && laatsteView) viewStapel = viewStapel.concat(laatsteView).slice(-20);
@@ -1192,7 +1208,7 @@ function render(){
   $('#main').classList.toggle('breed', view === 'rooster' && (weekModus() || (maandModus() && BREED.matches)));
   $('#main').classList.toggle('midden', view !== 'rooster' && view !== 'maand' && BREED.matches);
   if (indelen && indelen.split('-')[0] !== view) { indelen = null; indelingConcept = null; }
-  ({vandaag:renderVandaag, rooster:renderRooster, maand:renderMaand, week:renderWeek, terugblik:renderTerugblik, trends:renderTrends, school:renderSchool})[view]();
+  ({vandaag:renderVandaag, rooster:renderRooster, maand:renderMaand, week:renderWeek, terugblik:renderTerugblik, vakken:renderVakken, trends:renderTrends, school:renderSchool})[view]();
   planWeekSync();
 }
 
@@ -2928,6 +2944,69 @@ function renderTerugblik(){
   document.querySelectorAll('[data-tb]').forEach(b => b.onclick = () => toast(uit[+b.dataset.tb]));
   document.querySelectorAll('[data-tbdag]').forEach(b => b.onclick = () => { if (b.dataset.tbdag > nu) return; dag = b.dataset.tbdag; laadInv(); view = 'vandaag'; render(); window.scrollTo(0,0); });
   document.querySelectorAll('[data-tbk]').forEach(b => b.onclick = () => { tbKeus = tbKeus === b.dataset.tbk ? null : b.dataset.tbk; render(); });
+}
+// Vakken: alles per vak, met het eerstvolgende tentamen bovenaan
+const vkOpen = new Set();
+function vakkenOverzicht(){
+  const nu = vandaag(), ma = maandag(nu), namen = D.vakken.map(v => v.vak), nuT = hhmm(new Date().getHours() * 60 + new Date().getMinutes());
+  const hoort = n => { n = String(n || '').trim(); return n && (namen.find(v => zelfde(v, n)) || vakVanLesEcht(n, namen)) || null; };
+  const tent = komendeTentamens(nu), dls = D.deadlines.filter(d => !d.klaar), taken = (D.taken || []).filter(t => t.lijst === 'vak' && !t.klaar);
+  tent.concat(dls, taken).forEach(x => { const n = String(x.vak || '').trim(); if (n && !hoort(n)) namen.push(n); });
+  const per = {}, ws = weekStats(ma);
+  namen.forEach((v, i) => per[v] = { vak: v, i, tent: [], items: [], taken: [], blokken: [], lessen: [], gemist: 0, totaal: 0, weken: Array(8).fill(0), doel: ws.doel.perVak[v] || 0 });
+  const bij = (naam, doe) => { const v = hoort(naam); if (v) doe(per[v]); };
+  tent.forEach(t => bij(t.vak, p => p.tent.push(t)));
+  dls.forEach(d => bij(d.vak || d.wat, p => p.items.push({ datum: d.datum, rang: d.datum < nu ? 0 : 1, html: deadlineRij(d) })));
+  (voorbKlaarOnline() ? D.voorbereiding : []).filter(v => !v.klaar).forEach(v => bij(v.les, p => p.items.push({ datum: v.datum, rang: isInhalen(v) ? 2 : 1, html: voorbRij(v, true) })));
+  taken.sort((a, b) => a.volgorde - b.volgorde).forEach(t => bij(t.vak, p => p.taken.push(taakRij({ t, st: { klaar: false } }))));
+  blokken().filter(b => b.soort === 'studie' && !b.klaar && (b.datum > nu || (b.datum === nu && b.eind > nuT))).forEach(b => bij(b.vak || b.wat, p => p.blokken.push(b)));
+  D.studie.forEach(x => bij(x.vak, p => { p.totaal += x.uren; const k = 7 - dagenTot(maandag(x.datum), ma) / 7; if (k >= 0 && k < 8) p.weken[k] += x.uren; }));
+  (D.lesstatus || []).filter(x => x.status !== 'uit').forEach(x => bij(x.les, p => p.gemist++));
+  for (let k = 0; k < 9; k++) {
+    const w = lessenWeek(plus(ma, 7 * k)); if (!w || w.fout || w.buiten) break;
+    w.lessen.filter(l => l.datum > nu || (l.datum === nu && l.begin > nuT)).forEach(l => bij(l.titel, p => p.lessen.push(l)));
+  }
+  const lijst = Object.values(per);
+  lijst.forEach(p => { p.items.sort((a, b) => a.rang - b.rang || a.datum.localeCompare(b.datum)); p.lessen.sort((a, b) => (a.datum + a.begin).localeCompare(b.datum + b.begin)); });
+  const prio = vakPrio(), plek = p => { const i = prio.indexOf(p.vak); return i < 0 ? 99 + p.i : i; };
+  return lijst.sort((a, b) => (a.tent[0] ? a.tent[0].datum : '9').localeCompare(b.tent[0] ? b.tent[0].datum : '9') || plek(a) - plek(b));
+}
+function vakKaart(p){
+  const nu = vandaag(), t = p.tent[0], n = t ? dagenTot(nu, t.datum) : 0, max = Math.max(...p.weken), week = p.weken[7];
+  const tot = t ? p.blokken.filter(b => b.datum <= t.datum) : p.blokken, lessen = t ? p.lessen.filter(l => l.datum <= t.datum) : p.lessen, volg = p.lessen[0];
+  const open = p.items.filter(x => x.rang < 2).map(x => x.html).concat(p.taken), inhalen = p.items.filter(x => x.rang === 2).map(x => x.html);
+  const klap = k => `<details data-vkklap="${esc(p.vak + '|' + k)}" ${vkOpen.has(p.vak + '|' + k) ? 'open' : ''}>`;
+  const rij = (a, b) => `<div class="row line"><div class="grow">${a}</div><div class="name" style="text-align:right">${b}</div></div>`;
+  return `<div class="card"><div class="vkkop"><div class="naam">${esc(p.vak)}</div>
+      ${t ? `<div class="vkdagen ${n <= 7 ? 'dichtbij' : ''}">${n ? `<b>${n}</b>${n === 1 ? 'dag' : 'dagen'}` : '<b>vandaag</b>'}</div>` : ''}</div>
+    ${p.tent.map(x => `<div class="vktent" data-ttent="${x.id}">📚 ${dagKort(x.datum)}${x.tijd ? ' ' + x.tijd : ''}${zelfde(x.vak, p.vak) ? '' : ` <span class="sub">${esc(x.vak)}</span>`}${x.opmerking ? ` <span class="sub">${esc(x.opmerking)}</span>` : ''}</div>`).join('')
+      || `<button class="btn ghost small" data-vktent="${esc(p.vak)}" style="padding:4px 0">+ Tentamen</button>`}
+    ${max > 0 ? `<div class="vkweken" role="img" aria-label="Studie per week, laatste 8 weken: ${p.weken.map(uMin).join(', ')}">${p.weken.map((x, k) => `<i style="height:${x / max * 100}%" title="week ${weekNr(plus(maandag(nu), -7 * (7 - k)))}: ${uMin(x)}"></i>`).join('')}</div>
+      <div class="vkas"><span>8 weken studie · drukste week ${uMin(max)}</span><span>nu</span></div>` : ''}
+    ${rij('Deze week', uMin(week) + (p.doel > 0.01 ? ` <span class="sub">/ ${uD(p.doel)}</span>` : ''))}
+    ${p.totaal ? rij('In totaal', uMin(p.totaal)) : ''}
+    ${rij(t ? 'Ingepland tot tentamen' : 'Ingepland', tot.length ? `${uMin(tot.reduce((a, b) => a + blokUren(b), 0))} <span class="sub">(${tot.length} ${tot.length === 1 ? 'blok' : 'blokken'})</span>` : 'nog niets')}
+    ${lessen.length ? rij(t ? 'Lessen tot tentamen' : 'Lessen komende weken', lessen.length) : ''}
+    ${volg ? rij('Volgende les', dagKort(volg.datum) + ' ' + volg.begin) : ''}
+    ${p.gemist ? rij('Gemist <span class="sub">(laatste 8 weken)</span>', p.gemist + (p.gemist === 1 ? ' les' : ' lessen')) : ''}
+    <div class="todo-sub">Nog te doen</div>
+    ${open.slice(0, 4).join('') || `<div class="note">${inhalen.length ? 'Alleen nog in te halen.' : 'Niets open ✓'}</div>`}
+    ${open.length > 4 ? `${klap('meer')}<summary>nog ${open.length - 4}</summary>${open.slice(4).join('')}</details>` : ''}
+    ${inhalen.length ? `${klap('inhalen')}<summary>${inhalen.length} in te halen</summary>${inhalen.join('')}</details>` : ''}
+    <div class="row" style="margin-top:10px"><button class="btn sec small" data-vkblok="${esc(p.vak)}">+ Blok</button><button class="btn sec small" data-tnieuwvak="${esc(p.vak)}">+ Taak</button></div></div>`;
+}
+function renderVakken(){
+  $('#title').textContent = 'Vakken';
+  const lijst = vakkenOverzicht(), actief = p => p.tent.length || p.items.length || p.taken.length || p.blokken.length || p.lessen.length || p.doel > 0.01 || p.weken.some(x => x > 0);
+  const aan = lijst.filter(actief), rust = lijst.filter(p => !actief(p));
+  $('#main').innerHTML = `${LESSEN && LESSEN.fout ? `<div class="note">${esc(LESSEN.fout)}</div>` : ''}
+    <div class="vkgrid">${aan.map(vakKaart).join('') || '<div class="card"><div class="empty">Nog geen vakken. Voeg ze toe bij ⚙︎.</div></div>'}</div>
+    ${rust.length ? `<details><summary>${rust.length} ${rust.length === 1 ? 'vak' : 'vakken'} zonder iets open</summary><div class="vkgrid">${rust.map(vakKaart).join('')}</div></details>` : ''}
+    <div class="note">Eerstvolgend tentamen staat voorop. Tik op een tentamen, deadline, taak of voorbereiding om hem te openen.</div>`;
+  takenKnoppen();
+  document.querySelectorAll('[data-vkklap]').forEach(d => d.ontoggle = () => vkOpen[d.open ? 'add' : 'delete'](d.dataset.vkklap));
+  document.querySelectorAll('[data-vkblok]').forEach(b => b.onclick = () => openBlok(null, { datum: vandaag(), soort: 'studie', vak: b.dataset.vkblok }));
+  document.querySelectorAll('[data-vktent]').forEach(b => b.onclick = () => openTentamen({ vak: b.dataset.vktent }));
 }
 // Tijdlijn: wat deed je wanneer
 const TL_TEKEN = { studie: '📚', gamen: '🎮', coderen: '💻', sport: '🏃', huishouden: '🧹', boodschappen: '🛒', anders: '📌', taak: '✅', les: '🏫' };
@@ -5781,6 +5860,12 @@ function taakRij(x){
   return `<div class="dl taak ${st.klaar ? 'klaar' : ''} ${st.later ? 'later' : ''} ${laat ? 'urgent' : ''}"><button class="vink" data-tvink="${t.id}" aria-label="${st.klaar ? 'weer open' : 'klaar'}">${st.klaar ? '✓' : ''}</button>
     <div class="grow" data-taak="${t.id}" style="cursor:pointer"><div class="tnaam">${esc(t.wat)}</div>${extra ? `<div class="sub">${extra}</div>` : ''}</div></div>`;
 }
+function deadlineRij(d){
+  const nu = vandaag();
+  return `<div class="dl ${d.datum < nu ? 'urgent' : ''}"><button class="vink" data-tdvink="${d.id}" aria-label="deadline klaar"></button>
+        <div class="grow" data-tdl="${d.id}" style="cursor:pointer"><div class="tnaam">⏰ ${esc(d.wat)}</div><div class="sub">deadline ${dagKort(d.datum)}${d.tijd ? ' ' + d.tijd : ''}</div></div>
+        <div class="wanneer">${wanneer(nu, d)}</div></div>`;
+}
 function takenKaarten(){
   if (!roosterKlaar()) return '';
   const s = rd, wk = takenVan('week', s), mnd = takenVan('maand', s), prio = vakPrio(), eerst = eersteStudie();
@@ -5792,10 +5877,7 @@ function takenKaarten(){
     (x.rang === 2 && (!i || items[i - 1].rang !== 2) ? '<div class="sub" style="padding:8px 0 2px 8px"><b>In te halen</b></div>' : '') + x.html).join('');
   const metDatum = v => [
     ...vbOpen.filter(x => vakVanLes(x.les) === v).map(x => vbItem(x, voorbRij(x, true))),
-    ...D.deadlines.filter(d => !d.klaar && (d.vak || d.wat) === v).map(d => ({ datum: d.datum, open: 1, rang: d.datum < nu ? 0 : 1, html:
-      `<div class="dl ${d.datum < nu ? 'urgent' : ''}"><button class="vink" data-tdvink="${d.id}" aria-label="deadline klaar"></button>
-        <div class="grow" data-tdl="${d.id}" style="cursor:pointer"><div class="tnaam">⏰ ${esc(d.wat)}</div><div class="sub">deadline ${dagKort(d.datum)}${d.tijd ? ' ' + d.tijd : ''}</div></div>
-        <div class="wanneer">${wanneer(nu, d)}</div></div>` })),
+    ...D.deadlines.filter(d => !d.klaar && (d.vak || d.wat) === v).map(d => ({ datum: d.datum, open: 1, rang: d.datum < nu ? 0 : 1, html: deadlineRij(d) })),
     ...komendeTentamens(nu).filter(t => t.vak === v).map(t => ({ datum: t.datum, open: 0, rang: 1, html:
       `<div class="dl"><span class="vink-plek"></span>
         <div class="grow" data-ttent="${t.id}" style="cursor:pointer"><div class="tnaam">📚 Tentamen</div><div class="sub">${dagKort(t.datum)}${t.tijd ? ' ' + t.tijd : ''}${t.opmerking ? ' · ' + esc(t.opmerking) : ''}</div></div>
@@ -6013,7 +6095,7 @@ function start(){
     else toast('Geen verbinding: je ziet de laatste stand. Invullen kan gewoon.'); });
 }
 render = metMemo(render); renderVandaag = metMemo(renderVandaag); renderRooster = metMemo(renderRooster); renderMaand = metMemo(renderMaand);
-renderWeek = metMemo(renderWeek); renderTerugblik = metMemo(renderTerugblik); renderTrends = metMemo(renderTrends); renderSchool = metMemo(renderSchool);
+renderWeek = metMemo(renderWeek); renderTerugblik = metMemo(renderTerugblik); renderVakken = metMemo(renderVakken); renderTrends = metMemo(renderTrends); renderSchool = metMemo(renderSchool);
 maakWeekPlan = metMemo(maakWeekPlan); weekTekst = metMemo(weekTekst); weekStats = metMemo(weekStats);
 start();
 if (!IN_GOOGLE && 'serviceWorker' in navigator && location.protocol === 'https:')
