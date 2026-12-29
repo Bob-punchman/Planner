@@ -431,7 +431,7 @@
 // Versie
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
-const APP_VERSIE = '2026.12.29-2';
+const APP_VERSIE = '2026.12.29-3';
 const SERVER_MIN = '2026.11.30-1';
 
 // Data & helpers
@@ -2903,7 +2903,7 @@ function renderTerugblik(){
   const uit = [];
   const blok = (x, d) => { const h = Math.max(4, (x.e - x.b) / 60 * UUR - 1); uit.push(`${dagKort(d.s)} ${x.tijd} · ${x.naam} · ${uMin(x.duur)}`);
     return `<div role="button" class="tbb ${plekKlas(x)} ${x.vaag ? 'vaag' : ''} ${tbKeus && tbKeus !== x.k ? 'dof' : ''}" data-tb="${uit.length - 1}" data-tk="${x.k}" title="${esc(uit[uit.length - 1])}" aria-label="${esc(uit[uit.length - 1])}"
-      style="--k:${tbKleur(x.k)};top:${x.b / 60 * UUR}px;height:${h}px;${plekStijl(x, 1)}">${h >= 14 ? `${x.teken} <i>${esc(x.naam)}</i>` : ''}</div>`; };
+      style="--k:${tbKleur(x.k)};top:${x.b / 60 * UUR}px;height:${h}px;${plekStijl(x, 1, UUR / 60)}">${h >= 14 ? `${x.teken} <i>${esc(x.naam)}</i>` : ''}</div>`; };
   const losTekst = x => (TL_TEKEN[x.k] || '') + (x.uren ? ' ' + u(Math.round(x.uren * 10) / 10) + 'u' : ' ✓');
   const max = Math.max(0.01, ...soorten.filter(k => k !== 'slaap').map(k => tot[k] || 0)), nachten = dagen.filter(d => d.tot.slaap).length, sport = dagen.filter(d => d.sport).length;
   const waarde = k => k === 'slaap' ? (nachten ? '⌀ ' + uMin(tot.slaap / nachten) + ' per nacht' : '–') : k === 'sport' ? [sport ? sport + '×' : '', tot.sport ? uMin(tot.sport) : ''].filter(Boolean).join(' · ') : uMin(tot[k]);
@@ -5116,13 +5116,20 @@ function studieRegel(s){
   return `<span class="${weinig ? 'te-weinig' : ''}" title="studieblokken gepland / studieplan">📚 ${uMin(x.gepland)} / ${uD(x.plan)}</span>`;
 }
 
-// Begint een blok ruim later dan een ander, dan ligt het er ingesprongen overheen; beginnen ze vlak na elkaar, dan staan ze naast elkaar
-const KOP_MIN = 45, INSPRING = 18;
+// Begint een blok ruim later dan een ander, dan ligt het er ingesprongen overheen.
+// Beginnen ze vlak na elkaar, dan zakt de titel van het onderste naar de eerste vrije plek; is die er niet, dan staan ze naast elkaar
+const KOP_MIN = 45, INSPRING = 18, ZAK_MAX = 240;
+function vrijePlek(x, erop){
+  let t = x.b;
+  for (const y of erop) { if (y.b - t >= KOP_MIN) break; t = Math.max(t, y.e); }
+  return x.e - t >= KOP_MIN && t - x.b <= ZAK_MAX ? t - x.b : null;
+}
 function banen(items){
-  const groepen = [];
+  const groepen = [], erop = (x, i) => items.slice(i + 1).filter(y => y.b < x.e);
+  items.forEach((x, i) => { x.zak = vrijePlek(x, erop(x, i)); });
   items.forEach((x, i) => {
     const eerder = items.slice(0, i).filter(y => y.e > x.b);
-    const naast = eerder.filter(y => x.b - y.b < KOP_MIN).pop();
+    const naast = eerder.filter(y => x.b - y.b < KOP_MIN && y.zak === null).pop();
     let g = naast && naast.groep;
     if (!g) groepen.push(g = { links: 0, banen: [], leden: [] });
     eerder.filter(y => y.groep !== g).forEach(y => g.links = Math.max(g.links, Math.min(60, y.groep.links + INSPRING)));
@@ -5130,11 +5137,12 @@ function banen(items){
     g.banen[baan] = x.e; g.leden.push(x);
     x.groep = g; x.baan = baan; x.boven = eerder.length > 0;
   });
+  items.forEach((x, i) => { x.zak = vrijePlek(x, erop(x, i).filter(y => y.groep !== x.groep)) || 0; });
   groepen.forEach(g => { const w = (100 - g.links) / g.banen.length;
     g.leden.forEach(x => { x.links = g.links + x.baan * w; x.breed = w; delete x.groep; }); });
   return items;
 }
-const plekStijl = (x, rand) => `left:calc(${x.links}% + ${rand}px);width:calc(${x.breed}% - ${2 * rand}px);`;
+const plekStijl = (x, rand, perMin) => `${x.zak ? `padding-top:${x.zak * perMin + 2}px;` : ''}left:calc(${x.links}% + ${rand}px);width:calc(${x.breed}% - ${2 * rand}px);`;
 const plekKlas = x => (x.boven ? 'boven ' : '') + (x.breed < 60 && x.e - x.b >= 60 ? 'smal' : '');
 
 function renderRooster(){
@@ -5225,7 +5233,7 @@ function itemHtml(x, start){
   const top = (x.b - start) / 30 * SLOT, h = Math.max(SLOT - 4, (x.e - x.b) / 30 * SLOT - 2);
   const data = x.blok ? `data-blok="${x.blok}"` : x.dienst ? `data-dienst="${x.dienst}"` : x.les ? lesData(x.les) : x.extra ? extraData(x.extra) : '';
   return `<div class="blok ${x.soort} ${plekKlas(x)} ${x.klaar ? 'klaar' : ''} ${x.uit ? 'uit' : ''} ${x.botst ? 'botst' : ''}" ${data} title="${esc(x.tijd + ' ' + x.titel)}"
-    style="top:${top}px;height:${h}px;${plekStijl(x, 2)}${x.stijl || ''}">
+    style="top:${top}px;height:${h}px;${plekStijl(x, 2, SLOT / 30)}${x.stijl || ''}">
     <div class="bt">${x.klaar ? '✓ ' : ''}${esc(x.titel)}</div>${h > SLOT ? `<div class="bs">${esc(x.tijd)}${x.sub ? ' · ' + esc(x.sub) : ''}</div>` : ''}</div>`;
 }
 function dagRooster(s){
@@ -5294,7 +5302,7 @@ function renderBasisEdit(){
   const item = (x) => {
     const top = (x.b - start) / 30 * SLOT, h = Math.max(SLOT - 4, (x.e - x.b) / 30 * SLOT - 2);
     return `<div class="blok ${x.soort} ${x.achter ? '' : plekKlas(x)} ${x.achter ? 'achter' : ''}" ${x.bw !== undefined ? `data-bw="${x.bw}"` : ''} title="${esc(x.tijd + ' ' + x.titel)}"
-      style="top:${top}px;height:${h}px;${plekStijl(x, 2)}${x.stijl || ''}">
+      style="top:${top}px;height:${h}px;${plekStijl(x, 2, SLOT / 30)}${x.stijl || ''}">
       <div class="bt">${esc(x.titel)}</div>${h > SLOT ? `<div class="bs">${esc(x.tijd)}${x.sub ? ' · ' + esc(x.sub) : ''}</div>` : ''}</div>`;
   };
   const kolommen = per.map((items, k) => `<div class="dagkol" data-bwdag="${k}" data-start="${start}" style="height:${hoogte}px">${items.map(item).join('')}</div>`).join('');
