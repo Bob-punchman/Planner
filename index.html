@@ -36,13 +36,15 @@
   header h1{font-size:24px;margin:0;font-weight:700;letter-spacing:-.01em}
   main{padding:0 14px 150px;max-width:680px;margin:0 auto}
   nav{position:fixed;bottom:0;left:0;right:0;z-index:6;background:var(--card);border-top:1px solid var(--line);
-    display:flex;padding-bottom:env(safe-area-inset-bottom)}
-  nav button{flex:1;border:0;background:none;padding:10px 0 12px;font:inherit;font-size:13px;color:var(--muted);
+    display:flex;padding-bottom:env(safe-area-inset-bottom);overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none}
+  nav::-webkit-scrollbar{display:none}
+  nav button{flex:1 0 70px;border:0;background:none;padding:10px 0 12px;font:inherit;font-size:13px;color:var(--muted);
     display:flex;flex-direction:column;align-items:center;gap:2px;cursor:pointer}
   nav button .i{font-size:22px;line-height:1}
   nav button.on{color:var(--accent);font-weight:600}
   .alleen-school{display:none}
   body.school .alleen-school{display:flex}
+  body.school nav [data-v="terugblik"]{display:none}
   body.school button.schoolknop{display:block;border:1px solid var(--line);background:var(--field);color:var(--muted);border-radius:99px;padding:7px 14px;font:inherit;font-size:14px;cursor:pointer}
   body.school .gear,body.school #stickyHost,body.school [data-klaar],body.school [data-klaarweg],body.school .mini-knop,body.school [data-tnieuw],body.school .knop-scheid,body.school #iStart,
   body.school #rNieuw,body.school #rBasis,body.school #rKopie,body.school #rBasisEdit,body.school #rBasisBewaar,body.school #rVerborgen,
@@ -366,6 +368,34 @@
     font:inherit;font-size:15px;cursor:pointer;flex:none}
   .mini-knop:disabled{opacity:.35;cursor:default}
   @media (max-width: 899px){ .seg.small button{padding:6px 10px} }
+  /* Terugblik */
+  .tbwrap{display:grid;gap:0 18px;align-items:start}
+  .tb{display:grid;grid-template-columns:26px repeat(7,minmax(0,1fr));background:var(--card);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;margin:10px 0}
+  .tbkop{padding:6px 2px;border:0;border-left:1px solid var(--line);border-bottom:1px solid var(--line);background:none;color:var(--ink);font:inherit;font-size:12px;font-weight:600;text-align:center;white-space:nowrap;cursor:pointer;min-width:0}
+  .tbkop:first-child{border-left:0;cursor:default}
+  .tbkop.vandaag,.tbdag.vandaag{background-color:var(--hl)}
+  .tbkop span{display:block;font-size:11px;font-weight:400;color:var(--muted);white-space:nowrap}
+  .tbdag{position:relative;border-left:1px solid var(--line);background-image:linear-gradient(var(--line) 1px,transparent 1px);background-size:100% calc(100% / 8)}
+  .tbdag:first-of-type{border-left:0}
+  .tbuur{position:relative}
+  .tbuur span{position:absolute;right:4px;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+  .tbb{position:absolute;border:0;border-left:3px solid var(--k);background:color-mix(in srgb,var(--k) 42%,var(--card));color:var(--ink);border-radius:4px;padding:0 2px;margin:0;
+    font:inherit;font-size:12px;line-height:15px;text-align:left;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;cursor:pointer}
+  .tbb.vaag{background:repeating-linear-gradient(135deg,color-mix(in srgb,var(--k) 30%,var(--card)) 0 5px,var(--card) 5px 10px)}
+  .tbb.dof{opacity:.12}
+  .tbb i{font-style:normal;display:none}
+  .tbrij{display:block;width:100%;border:0;background:none;color:var(--ink);font:inherit;text-align:left;padding:6px;border-radius:8px;cursor:pointer}
+  .tbrij.on{background:var(--soft)}
+  .tbrij .stip{display:inline-block;width:10px;height:10px;border-radius:3px;background:var(--k);margin-right:8px}
+  .tbrij .meter{margin-top:4px}
+  .tbrij .meter i{background:var(--k)}
+  @media (min-width: 900px){
+    .tbwrap{grid-template-columns:minmax(0,1fr) 340px}
+    .tb{grid-template-columns:46px repeat(7,minmax(0,1fr))}
+    .tbkop{font-size:14px}
+    .tbb{padding:0 5px}
+    .tbb i{display:inline}
+  }
 </style>
 <script>
   (function(){ var k = 'systeem'; try { k = JSON.parse(localStorage.getItem('planner-thema')) || 'systeem'; } catch(e){}
@@ -384,6 +414,7 @@
   <button data-v="vandaag"><span class="i">✓</span>Vandaag</button>
   <button data-v="rooster"><span class="i">▦</span>Rooster</button>
   <button data-v="week"><span class="i">◷</span>Week</button>
+  <button data-v="terugblik"><span class="i">◫</span>Terugblik</button>
   <button data-v="maand"><span class="i">▤</span>Maand</button>
   <button data-v="trends"><span class="i">↗</span>Trends</button>
   <button data-v="school" class="alleen-school"><span class="i">≡</span>Overzicht</button>
@@ -394,7 +425,7 @@
 // Versie
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
-const APP_VERSIE = '2026.12.27-7';
+const APP_VERSIE = '2026.12.29-1';
 const SERVER_MIN = '2026.11.30-1';
 
 // Data & helpers
@@ -1132,25 +1163,30 @@ function meter(label, val, doel, txt, isMax){
 // Navigatie
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   if (b.dataset.v === view) return;
-  verlaat(() => { view = b.dataset.v; basisEdit = null; if (view === 'week') wk = startWeek(); render(); window.scrollTo(0,0); });
+  verlaat(() => { const samen = ['week', 'terugblik'], bleef = samen.includes(view); view = b.dataset.v; basisEdit = null; if (samen.includes(view) && !bleef) wk = startWeek(); render(); window.scrollTo(0,0); });
 });
 $('#gear').onclick = () => { instLaatste = null; openInstellingen(); };
 
 function render(){
   document.body.classList.toggle('school', schoolAan());
   if (view === 'diensten') { view = 'maand'; maandTab = 'diensten'; }
+  if (view === 'terugblik' && schoolAan()) view = 'week';
   if (view !== 'rooster') VOORBEELD = null;
   if (view !== laatsteView) {
     if (!terugBezig && laatsteView) viewStapel = viewStapel.concat(laatsteView).slice(-20);
     laatsteView = view; terugBezig = false;
   }
-  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.v===view));
+  document.querySelectorAll('nav button').forEach(b => {
+    const was = b.classList.contains('on'), aan = b.dataset.v === view;
+    b.classList.toggle('on', aan);
+    if (aan && !was) $('#nav').scrollLeft = b.offsetLeft - ($('#nav').clientWidth - b.offsetWidth) / 2;
+  });
   $('#stickyHost').innerHTML = '';
   lesKlik = []; extraKlik = [];
   $('#main').classList.toggle('breed', view === 'rooster' && (weekModus() || (maandModus() && BREED.matches)));
   $('#main').classList.toggle('midden', view !== 'rooster' && view !== 'maand' && BREED.matches);
   if (indelen && indelen.split('-')[0] !== view) { indelen = null; indelingConcept = null; }
-  ({vandaag:renderVandaag, rooster:renderRooster, maand:renderMaand, week:renderWeek, trends:renderTrends, school:renderSchool})[view]();
+  ({vandaag:renderVandaag, rooster:renderRooster, maand:renderMaand, week:renderWeek, terugblik:renderTerugblik, trends:renderTrends, school:renderSchool})[view]();
   planWeekSync();
 }
 
@@ -1398,10 +1434,26 @@ function wakkerUit(r){
   const m = Math.round((slaapUren(bed, op) - sl) * 60);
   return m >= 1 ? m : 0;
 }
+// "45", "20+15", "60-10", "3:10-3:45", "3.10-3.45 + 5:00-5:20"; null = geen geldige som
 function minutenUit(v){
-  const s = String(v || '').trim(); if (!s) return 0;
-  const m = s.match(/^(\d{1,2}):(\d{2})$/); if (m) return +m[1] * 60 + +m[2];
-  const n = Math.round(num(s)); return isNaN(n) || n < 0 ? 0 : n;
+  const t = String(v || '').replace(/[–−]/g, '-').replace(/\s*([+-])\s*/g, '$1').trim().replace(/[+-]$/, '').replace(/\s+/g, '+');
+  if (!t) return 0;
+  const klokNaarMin = x => { const m = x.match(/^(\d{1,2})[:.](\d{2})$/); return m && +m[2] < 60 ? +m[1] * 60 + +m[2] : null; };
+  let som = 0;
+  for (const deel of t.split('+')) {
+    const p = deel.split('-'), k = p.map(klokNaarMin);
+    if (p.length === 2 && k[0] !== null && k[1] !== null) {
+      const duur = (k[1] - k[0] + 1440) % 1440;
+      if (k[0] >= 1440 || k[1] >= 1440 || duur > 720) return null;
+      som += duur;
+    } else if (p.length > 1 && k.some(x => x !== null)) return null;
+    else {
+      const n = p.map((x, i) => k[i] !== null ? k[i] : /^\d+(,\d+)?$/.test(x) ? num(x) : NaN);
+      som += n.slice(1).reduce((x, y) => x - y, n[0]);
+    }
+  }
+  som = Math.round(som);
+  return som >= 0 && som <= 1440 ? som : null;
 }
 const uitBedKan = () => !!(D && versieMin(D.versie, '2026.12.20-5'));
 function ligMinuten(op, uit){
@@ -1581,8 +1633,8 @@ function renderVandaag(){
         <input type="time" id="vOp" value="${inv.opstaan}" style="width:150px"></div>
       ${uitBedKan() ? `<div class="row line"><div class="grow">Uit bed</div>
         <input type="time" id="vUit" value="${inv.uitbed}" style="width:150px"></div>` : ''}
-      <div class="row line" id="vWakkerRij" style="${inv.wakker || toonWakker ? '' : 'display:none'}"><div class="grow">'s Nachts wakker geweest <span class="sub">(minuten)</span></div>
-        <input id="vWakker" inputmode="numeric" placeholder="0" value="${inv.wakker || ''}" style="width:90px;text-align:right"></div>
+      <div class="row line" id="vWakkerRij" style="${inv.wakker || toonWakker ? '' : 'display:none'}"><div class="grow">'s Nachts wakker geweest <span class="sub">(minuten of een som: 20+15 of 3:10-3:45)</span></div>
+        <input id="vWakker" inputmode="tel" autocomplete="off" placeholder="0" value="${inv.wakker || ''}" style="width:150px;text-align:right"></div>
       <div class="note" id="vSlaap">${slaapTekst()}</div>
       ${inv.wakker || toonWakker ? '' : `<button class="btn ghost small" id="vWakkerAan" style="padding:4px 0">+ 's Nachts wakker geweest?</button>`}
       <div class="row line"><div class="grow">Sportschool</div>
@@ -1655,12 +1707,14 @@ function renderVandaag(){
     const ok = t => /^\d{2}:\d{2}$/.test(t);
     inv.bedtijd = ok($('#vBed').value) ? $('#vBed').value : ''; inv.opstaan = ok($('#vOp').value) ? $('#vOp').value : '';
     if ($('#vUit')) inv.uitbed = ok($('#vUit').value) ? $('#vUit').value : '';
-    inv.wakker = minutenUit($('#vWakker').value);
+    const som = minutenUit($('#vWakker').value);
+    if (som !== null) inv.wakker = som;
     if (inv.bedtijd && inv.opstaan) inv.slaap = Math.max(0, Math.round((slaapUren(inv.bedtijd, inv.opstaan) - inv.wakker / 60) * 100) / 100);
-    $('#vSlaap').textContent = slaapTekst();
+    $('#vSlaap').textContent = som === null ? 'Deze som snap ik niet. Typ bijv. 20+15 of 3:10-3:45.' : slaapTekst();
     planAuto();
   };
   $('#vBed').oninput = slaapBij; $('#vOp').oninput = slaapBij; if ($('#vUit')) $('#vUit').oninput = slaapBij; $('#vWakker').oninput = slaapBij;
+  $('#vWakker').onchange = () => { if (minutenUit($('#vWakker').value) !== null) $('#vWakker').value = inv.wakker || ''; };
   if ($('#vWakkerAan')) $('#vWakkerAan').onclick = () => {
     toonWakker = true; $('#vWakkerRij').style.display = ''; $('#vWakkerAan').remove(); $('#vWakker').focus(); };
 }
@@ -2791,6 +2845,83 @@ function afgerondPerDag(ma){
     regels.push(`- ${dagKort(s)}: studie ${uMin(st)}` + (delen.length ? ' · ' + delen.join(' · ') : ''));
   }
   return regels.length && regels.some(r => !r.endsWith(': niets')) ? 'Afgerond per dag:\n' + regels.join('\n') : '';
+}
+// Terugblik: de week zoals hij gegaan is
+const TB_SOORTEN = { slaap: 'Slaap', lessen: 'Lessen', studie: 'Studie', coderen: 'Coderen', werk: 'Werk', sport: 'Sport', gamen: 'Gamen', afspraken: 'Afspraken', reizen: 'Reizen', overig: 'Overig' };
+const TB_KLEUR = { studie: 0, gamen: 1, sport: 2, lessen: 3, afspraken: 4, werk: 5, coderen: 6 };
+const TB_TEKEN = { slaap: '😴', werk: '💼', afspraken: '📅', reizen: '🚆' };
+const tbKleur = k => k === 'slaap' ? (donker() ? '#5f7799' : '#8a9fbd') : k in TB_KLEUR ? kleur(TB_KLEUR[k]) : 'var(--muted)';
+const tbNaam = k => k === 'werk' ? W() : TB_SOORTEN[k];
+let tbKeus = null;
+function tbDag(s){
+  const nu = vandaag(); if (s > nu) return { items: [], tot: {}, los: [] };
+  const n = new Date(), grens = dagenTot(s, nu) * 1440 + n.getHours() * 60 + n.getMinutes();
+  const r = D.dagen.find(x => x.datum === s) || {}, items = [], tot = {}, los = [];
+  const erbij = (k, m, naam, teken, vaag) => { const e = Math.min(m.e, grens); if (e > m.b) items.push({ k, b: m.b, e, naam, teken: teken || TB_TEKEN[k], vaag }); };
+  const tel = (k, uren) => { if (uren > 0.01) tot[k] = (tot[k] || 0) + uren; };
+  const bed = tijdOfLeeg(r.bedtijd), op = tijdOfLeeg(r.opstaan), lig = ligMinuten(r.opstaan, r.uitbed);
+  if (bed && op) { const e = mins(op); erbij('slaap', { b: e - Math.round(slaapUren(bed, op) * 60), e }, 'Slaap' + (wakkerUit(r) ? ` (${uMin(wakkerUit(r) / 60)} wakker)` : '')); }
+  if (lig) erbij('slaap', { b: mins(op), e: mins(op) + lig }, 'Wakker in bed', '🛏', true);
+  tel('slaap', Number(r.slaap) || 0);
+  const lo = lessenOp(s);
+  (lo && lo.lessen || []).forEach(l => erbij('lessen', minuten(l), l.titel, TL_TEKEN.les));
+  dienstenOp(s).forEach(x => { const m = minuten(x); erbij('werk', m, W() + (x.waar ? ' · ' + x.waar : '')); if (m.e <= grens) tel('werk', nettoU(x)); });
+  extraOp(s).filter(x => !x.heleDag && extraTeltMee(x.agenda)).forEach(x => erbij('afspraken', minuten(x), x.titel));
+  reisOp(s).forEach(x => erbij('reizen', x, 'Reizen: ' + x.titel, '', true));
+  const getimed = {};
+  tijdlijnOp(s, false).forEach(x => { const k = TB_SOORTEN[x.soort] ? x.soort : 'overig'; getimed[k] = (getimed[k] || 0) + x.min / 60; erbij(k, minuten(x), tlNaam(x), soortTeken(x)); });
+  const dagTot = { studie: Object.values(studieOp(s)).reduce((a, b) => a + b, 0), gamen: Number(r.gamen) || 0, coderen: Number(r.coderen) || 0 };
+  Object.keys(dagTot).forEach(k => { tel(k, dagTot[k]); const rest = dagTot[k] - (getimed[k] || 0); if (rest > 0.05) los.push({ k, uren: rest }); });
+  if (r.sport && !getimed.sport) los.push({ k: 'sport', uren: 0 });
+  items.filter(x => ['lessen', 'afspraken', 'reizen', 'sport', 'overig'].includes(x.k)).forEach(x => tel(x.k, (x.e - x.b) / 60));
+  return { items, tot, los, sport: !!r.sport, lessenOnbekend: !lo || !!lo.fout || !!lo.buiten };
+}
+function terugblikWeek(ma){
+  const dagen = [...Array(7)].map((_, k) => Object.assign(tbDag(plus(ma, k)), { s: plus(ma, k), stukken: [] }));
+  [tbDag(plus(ma, -1))].concat(dagen, tbDag(plus(ma, 7))).forEach((d, i) => d.items.forEach(x => {
+    for (let k = Math.floor(x.b / 1440); k * 1440 < x.e; k++) {
+      const doel = dagen[i - 1 + k]; if (!doel) continue;
+      doel.stukken.push(Object.assign({}, x, { b: Math.max(0, x.b - k * 1440), e: Math.min(1440, x.e - k * 1440), tijd: hhmm(x.b) + '–' + hhmm(x.e), duur: (x.e - x.b) / 60 }));
+    }
+  }));
+  dagen.forEach(d => banen(d.stukken.sort((p, q) => p.b - q.b || q.e - p.e)));
+  return dagen;
+}
+function renderTerugblik(){
+  const nu = vandaag(), deze = maandag(nu); if (wk > deze) wk = deze;
+  $('#title').textContent = 'Terugblik';
+  const dagen = terugblikWeek(wk), UUR = BREED.matches ? 26 : 21, hoogte = 24 * UUR, tot = {};
+  dagen.forEach(d => Object.keys(d.tot).forEach(k => tot[k] = (tot[k] || 0) + d.tot[k]));
+  const soorten = Object.keys(TB_SOORTEN).filter(k => tot[k] || dagen.some(d => d.stukken.concat(d.los).some(x => x.k === k)));
+  if (tbKeus && !soorten.includes(tbKeus)) tbKeus = null;
+  const uit = [];
+  const blok = (x, d) => { const h = Math.max(4, (x.e - x.b) / 60 * UUR - 1); uit.push(`${dagKort(d.s)} ${x.tijd} · ${x.naam} · ${uMin(x.duur)}`);
+    return `<button class="tbb ${x.vaag ? 'vaag' : ''} ${tbKeus && tbKeus !== x.k ? 'dof' : ''}" data-tb="${uit.length - 1}" data-tk="${x.k}" title="${esc(uit[uit.length - 1])}" aria-label="${esc(uit[uit.length - 1])}"
+      style="--k:${tbKleur(x.k)};top:${x.b / 60 * UUR}px;height:${h}px;left:calc(${x.l / x.n * 100}% + 1px);width:calc(${100 / x.n}% - 2px)">${h >= 14 ? `${x.teken} <i>${esc(x.naam)}</i>` : ''}</button>`; };
+  const losTekst = x => (TL_TEKEN[x.k] || '') + (x.uren ? ' ' + u(Math.round(x.uren * 10) / 10) + 'u' : ' ✓');
+  const max = Math.max(0.01, ...soorten.filter(k => k !== 'slaap').map(k => tot[k] || 0)), nachten = dagen.filter(d => d.tot.slaap).length, sport = dagen.filter(d => d.sport).length;
+  const waarde = k => k === 'slaap' ? (nachten ? '⌀ ' + uMin(tot.slaap / nachten) + ' per nacht' : '–') : k === 'sport' ? [sport ? sport + '×' : '', tot.sport ? uMin(tot.sport) : ''].filter(Boolean).join(' · ') : uMin(tot[k]);
+  const meldingen = [dagen.some(d => d.s <= nu && d.lessenOnbekend) ? (LESSEN === null ? 'Lessen laden…' : LESSEN.fout ? esc(LESSEN.fout) : 'Lessen en afspraken zijn hier niet geladen (dat gaat tot 2 weken terug).') : '',
+    wk < plus(deze, -49) ? 'Tijden van sessies zijn zo ver terug niet meer geladen, alleen de totalen.' : ''].filter(Boolean);
+  $('#main').innerHTML = `
+    <div class="daynav"><button class="nb" id="tbPrev" aria-label="vorige week">‹</button>
+      <div class="lbl">Week ${weekNr(wk)} · ${dagKort(wk)} – ${dagKort(plus(wk, 6))}</div><button class="nb" id="tbNext" aria-label="volgende week" ${wk >= deze ? 'disabled style="opacity:.35"' : ''}>›</button></div>
+    ${meldingen.map(t => `<div class="note">${t}</div>`).join('')}
+    <div class="tbwrap"><div>
+      <div class="tb"><div class="tbkop"></div>${dagen.map(d => `<button class="tbkop ${d.s === nu ? 'vandaag' : ''}" data-tbdag="${d.s}">${DAGEN[dt(d.s).getDay()]} ${dt(d.s).getDate()}${d.los.map(x => `<span>${losTekst(x)}</span>`).join('')}</button>`).join('')}
+        <div class="tbuur" style="height:${hoogte}px">${[3, 6, 9, 12, 15, 18, 21].map(h => `<span style="top:${h * UUR}px">${h}</span>`).join('')}</div>
+        ${dagen.map(d => `<div class="tbdag ${d.s === nu ? 'vandaag' : ''}" style="height:${hoogte}px">${d.stukken.map(x => blok(x, d)).join('')}</div>`).join('')}</div>
+      <div class="note">Tik op een blok voor de details, op een dag om hem te openen.${dagen.some(d => d.los.length) ? ' Onder de datum staat wat je zonder tijd invulde.' : ''}</div>
+    </div><div><h2>Waar ging je tijd heen</h2><div class="card">
+      ${soorten.map(k => `<button class="tbrij ${tbKeus === k ? 'on' : ''}" data-tbk="${k}" aria-pressed="${tbKeus === k}" style="--k:${tbKleur(k)}"><div class="row"><div class="grow"><span class="stip"></span>${esc(tbNaam(k))}</div><div class="mv">${waarde(k)}</div></div>
+        ${k === 'slaap' ? '' : `<div class="meter"><i style="width:${(tot[k] || 0) / max * 100}%"></i></div>`}</button>`).join('') || '<div class="empty">Nog niets vastgelegd deze week.</div>'}
+      ${soorten.length ? `<div class="note">Tik op een soort om alleen die te zien.${soorten.includes('werk') ? ` ${esc(W())} is na pauze.` : ''}</div>` : ''}</div>
+      ${uit.length ? tabel(['Wat je deed'], uit.map(t => [esc(t)])) : ''}</div></div>`;
+  $('#tbPrev').onclick = () => { wk = plus(wk, -7); render(); };
+  $('#tbNext').onclick = () => { if (wk < deze) { wk = plus(wk, 7); render(); } };
+  document.querySelectorAll('[data-tb]').forEach(b => b.onclick = () => toast(uit[+b.dataset.tb]));
+  document.querySelectorAll('[data-tbdag]').forEach(b => b.onclick = () => { if (b.dataset.tbdag > nu) return; dag = b.dataset.tbdag; laadInv(); view = 'vandaag'; render(); window.scrollTo(0,0); });
+  document.querySelectorAll('[data-tbk]').forEach(b => b.onclick = () => { tbKeus = tbKeus === b.dataset.tbk ? null : b.dataset.tbk; render(); });
 }
 // Tijdlijn: wat deed je wanneer
 const TL_TEKEN = { studie: '📚', gamen: '🎮', coderen: '💻', sport: '🏃', huishouden: '🧹', boodschappen: '🛒', anders: '📌', taak: '✅', les: '🏫' };
@@ -5860,7 +5991,7 @@ function start(){
     else toast('Geen verbinding: je ziet de laatste stand. Invullen kan gewoon.'); });
 }
 render = metMemo(render); renderVandaag = metMemo(renderVandaag); renderRooster = metMemo(renderRooster); renderMaand = metMemo(renderMaand);
-renderWeek = metMemo(renderWeek); renderTrends = metMemo(renderTrends); renderSchool = metMemo(renderSchool);
+renderWeek = metMemo(renderWeek); renderTerugblik = metMemo(renderTerugblik); renderTrends = metMemo(renderTrends); renderSchool = metMemo(renderSchool);
 maakWeekPlan = metMemo(maakWeekPlan); weekTekst = metMemo(weekTekst); weekStats = metMemo(weekStats);
 start();
 if (!IN_GOOGLE && 'serviceWorker' in navigator && location.protocol === 'https:')
