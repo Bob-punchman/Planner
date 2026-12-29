@@ -339,6 +339,12 @@
   .blok.anders{background:var(--card);border:1px dashed var(--line);border-left:3px solid var(--muted)}
   .blok.klaar{opacity:.55}
   .blok.klaar .bt{text-decoration:line-through}
+  .blok.smal .bt,.blok.smal .bs{white-space:normal;overflow-wrap:anywhere}
+  .blok.boven,.tbb.boven{box-shadow:0 0 0 2px var(--card)}
+  .blok.boven.reis,.blok.boven.klaar,.blok.boven.uit{opacity:1}
+  .blok.boven.klaar,.blok.boven.uit{color:var(--muted)}
+  .blok.boven.reis{background:repeating-linear-gradient(135deg,var(--soft) 0 6px,var(--card) 6px 12px)}
+  .blok.boven.voorbeeld{background:repeating-linear-gradient(135deg,var(--accent-soft) 0 6px,var(--card) 6px 12px)}
   .nu-lijn{position:absolute;left:0;right:0;height:2px;background:var(--warn);z-index:2;pointer-events:none}
   .nu-lijn::before{content:"";position:absolute;left:-4px;top:-3px;width:8px;height:8px;border-radius:50%;background:var(--warn)}
   .bolletje{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;background:var(--muted);vertical-align:middle}
@@ -379,7 +385,7 @@
   .tbdag:first-of-type{border-left:0}
   .tbuur{position:relative}
   .tbuur span{position:absolute;right:4px;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
-  .tbb{position:absolute;border:0;border-left:3px solid var(--k);background:color-mix(in srgb,var(--k) 42%,var(--card));color:var(--ink);border-radius:4px;padding:0 2px;margin:0;
+  .tbb{position:absolute;border:0;border-left:3px solid var(--k);background:color-mix(in srgb,var(--k) 42%,var(--card));color:var(--ink);border-radius:4px;padding:0 2px;
     font:inherit;font-size:12px;line-height:15px;text-align:left;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;cursor:pointer}
   .tbb.vaag{background:repeating-linear-gradient(135deg,color-mix(in srgb,var(--k) 30%,var(--card)) 0 5px,var(--card) 5px 10px)}
   .tbb.dof{opacity:.12}
@@ -425,7 +431,7 @@
 // Versie
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
-const APP_VERSIE = '2026.12.29-1';
+const APP_VERSIE = '2026.12.29-2';
 const SERVER_MIN = '2026.11.30-1';
 
 // Data & helpers
@@ -2896,8 +2902,8 @@ function renderTerugblik(){
   if (tbKeus && !soorten.includes(tbKeus)) tbKeus = null;
   const uit = [];
   const blok = (x, d) => { const h = Math.max(4, (x.e - x.b) / 60 * UUR - 1); uit.push(`${dagKort(d.s)} ${x.tijd} · ${x.naam} · ${uMin(x.duur)}`);
-    return `<button class="tbb ${x.vaag ? 'vaag' : ''} ${tbKeus && tbKeus !== x.k ? 'dof' : ''}" data-tb="${uit.length - 1}" data-tk="${x.k}" title="${esc(uit[uit.length - 1])}" aria-label="${esc(uit[uit.length - 1])}"
-      style="--k:${tbKleur(x.k)};top:${x.b / 60 * UUR}px;height:${h}px;left:calc(${x.l / x.n * 100}% + 1px);width:calc(${100 / x.n}% - 2px)">${h >= 14 ? `${x.teken} <i>${esc(x.naam)}</i>` : ''}</button>`; };
+    return `<div role="button" class="tbb ${plekKlas(x)} ${x.vaag ? 'vaag' : ''} ${tbKeus && tbKeus !== x.k ? 'dof' : ''}" data-tb="${uit.length - 1}" data-tk="${x.k}" title="${esc(uit[uit.length - 1])}" aria-label="${esc(uit[uit.length - 1])}"
+      style="--k:${tbKleur(x.k)};top:${x.b / 60 * UUR}px;height:${h}px;${plekStijl(x, 1)}">${h >= 14 ? `${x.teken} <i>${esc(x.naam)}</i>` : ''}</div>`; };
   const losTekst = x => (TL_TEKEN[x.k] || '') + (x.uren ? ' ' + u(Math.round(x.uren * 10) / 10) + 'u' : ' ✓');
   const max = Math.max(0.01, ...soorten.filter(k => k !== 'slaap').map(k => tot[k] || 0)), nachten = dagen.filter(d => d.tot.slaap).length, sport = dagen.filter(d => d.sport).length;
   const waarde = k => k === 'slaap' ? (nachten ? '⌀ ' + uMin(tot.slaap / nachten) + ' per nacht' : '–') : k === 'sport' ? [sport ? sport + '×' : '', tot.sport ? uMin(tot.sport) : ''].filter(Boolean).join(' · ') : uMin(tot[k]);
@@ -5110,18 +5116,26 @@ function studieRegel(s){
   return `<span class="${weinig ? 'te-weinig' : ''}" title="studieblokken gepland / studieplan">📚 ${uMin(x.gepland)} / ${uD(x.plan)}</span>`;
 }
 
+// Begint een blok ruim later dan een ander, dan ligt het er ingesprongen overheen; beginnen ze vlak na elkaar, dan staan ze naast elkaar
+const KOP_MIN = 45, INSPRING = 18;
 function banen(items){
-  let groep = [], eindGroep = -1, banenEind = [];
-  const sluit = () => { const n = Math.max(1, banenEind.length); groep.forEach(x => x.n = n); groep = []; banenEind = []; eindGroep = -1; };
-  items.forEach(x => {
-    if (groep.length && x.b >= eindGroep) sluit();
-    let l = banenEind.findIndex(e => e <= x.b);
-    if (l < 0) { l = banenEind.length; banenEind.push(x.e); } else banenEind[l] = x.e;
-    x.l = l; groep.push(x); eindGroep = Math.max(eindGroep, x.e);
+  const groepen = [];
+  items.forEach((x, i) => {
+    const eerder = items.slice(0, i).filter(y => y.e > x.b);
+    const naast = eerder.filter(y => x.b - y.b < KOP_MIN).pop();
+    let g = naast && naast.groep;
+    if (!g) groepen.push(g = { links: 0, banen: [], leden: [] });
+    eerder.filter(y => y.groep !== g).forEach(y => g.links = Math.max(g.links, Math.min(60, y.groep.links + INSPRING)));
+    let baan = g.banen.findIndex(e => e <= x.b); if (baan < 0) baan = g.banen.length;
+    g.banen[baan] = x.e; g.leden.push(x);
+    x.groep = g; x.baan = baan; x.boven = eerder.length > 0;
   });
-  sluit();
+  groepen.forEach(g => { const w = (100 - g.links) / g.banen.length;
+    g.leden.forEach(x => { x.links = g.links + x.baan * w; x.breed = w; delete x.groep; }); });
   return items;
 }
+const plekStijl = (x, rand) => `left:calc(${x.links}% + ${rand}px);width:calc(${x.breed}% - ${2 * rand}px);`;
+const plekKlas = x => (x.boven ? 'boven ' : '') + (x.breed < 60 && x.e - x.b >= 60 ? 'smal' : '');
 
 function renderRooster(){
   if (basisEdit) return renderBasisEdit();
@@ -5210,8 +5224,8 @@ function weekRooster(ma){
 function itemHtml(x, start){
   const top = (x.b - start) / 30 * SLOT, h = Math.max(SLOT - 4, (x.e - x.b) / 30 * SLOT - 2);
   const data = x.blok ? `data-blok="${x.blok}"` : x.dienst ? `data-dienst="${x.dienst}"` : x.les ? lesData(x.les) : x.extra ? extraData(x.extra) : '';
-  return `<div class="blok ${x.soort} ${x.klaar ? 'klaar' : ''} ${x.uit ? 'uit' : ''} ${x.botst ? 'botst' : ''}" ${data} title="${esc(x.tijd + ' ' + x.titel)}"
-    style="top:${top}px;height:${h}px;left:calc(${x.l / x.n * 100}% + 2px);width:calc(${100 / x.n}% - 4px);${x.stijl || ''}">
+  return `<div class="blok ${x.soort} ${plekKlas(x)} ${x.klaar ? 'klaar' : ''} ${x.uit ? 'uit' : ''} ${x.botst ? 'botst' : ''}" ${data} title="${esc(x.tijd + ' ' + x.titel)}"
+    style="top:${top}px;height:${h}px;${plekStijl(x, 2)}${x.stijl || ''}">
     <div class="bt">${x.klaar ? '✓ ' : ''}${esc(x.titel)}</div>${h > SLOT ? `<div class="bs">${esc(x.tijd)}${x.sub ? ' · ' + esc(x.sub) : ''}</div>` : ''}</div>`;
 }
 function dagRooster(s){
@@ -5269,7 +5283,7 @@ function renderBasisEdit(){
     const bg = achter ? roosterItems(s).filter(x => !x.blok && x.sub !== 'voorbeeld').map(x => Object.assign({}, x, { achter: true })) : [];
     const eigen = bw.map((x, i) => ({ x, i })).filter(y => y.x.dag === k).map(({ x, i }) => Object.assign(minuten(x),
       { soort: x.soort, titel: blokNaam(x), tijd: x.begin + '–' + x.eind, bw: i }));
-    return bg.map(x => Object.assign(x, { l: 0, n: 1 })).concat(banen(eigen.sort((p, q) => p.b - q.b || q.e - p.e)));
+    return bg.map(x => Object.assign(x, { links: 0, breed: 100 })).concat(banen(eigen.sort((p, q) => p.b - q.b || q.e - p.e)));
   });
   let start = Math.min(a, ...per.flat().map(x => x.b)), eind = Math.max(b, ...per.flat().map(x => x.e));
   start = Math.max(0, Math.floor(start / 60) * 60); eind = Math.min(start + 26 * 60, Math.ceil(eind / 60) * 60);
@@ -5279,8 +5293,8 @@ function renderBasisEdit(){
     ${achter ? `<div class="sub">achtergrond ${dt(plus(ref, k)).getDate()} ${MAANDEN[dt(plus(ref, k)).getMonth()].slice(0, 3)}</div>` : ''}</div>`).join('');
   const item = (x) => {
     const top = (x.b - start) / 30 * SLOT, h = Math.max(SLOT - 4, (x.e - x.b) / 30 * SLOT - 2);
-    return `<div class="blok ${x.soort} ${x.achter ? 'achter' : ''}" ${x.bw !== undefined ? `data-bw="${x.bw}"` : ''} title="${esc(x.tijd + ' ' + x.titel)}"
-      style="top:${top}px;height:${h}px;left:calc(${x.l / x.n * 100}% + 2px);width:calc(${100 / x.n}% - 4px);${x.stijl || ''}">
+    return `<div class="blok ${x.soort} ${x.achter ? '' : plekKlas(x)} ${x.achter ? 'achter' : ''}" ${x.bw !== undefined ? `data-bw="${x.bw}"` : ''} title="${esc(x.tijd + ' ' + x.titel)}"
+      style="top:${top}px;height:${h}px;${plekStijl(x, 2)}${x.stijl || ''}">
       <div class="bt">${esc(x.titel)}</div>${h > SLOT ? `<div class="bs">${esc(x.tijd)}${x.sub ? ' · ' + esc(x.sub) : ''}</div>` : ''}</div>`;
   };
   const kolommen = per.map((items, k) => `<div class="dagkol" data-bwdag="${k}" data-start="${start}" style="height:${hoogte}px">${items.map(item).join('')}</div>`).join('');
