@@ -44,7 +44,7 @@
   nav button.on{color:var(--accent);font-weight:600}
   .alleen-school{display:none}
   body.school .alleen-school{display:flex}
-  body.school nav [data-v="terugblik"],body.school nav [data-v="vakken"]{display:none}
+  body.school nav [data-v="terugblik"],body.school nav [data-v="vakken"],body.school nav [data-v="eten"]{display:none}
   body.school button.schoolknop{display:block;border:1px solid var(--line);background:var(--field);color:var(--muted);border-radius:99px;padding:7px 14px;font:inherit;font-size:14px;cursor:pointer}
   body.school .gear,body.school #stickyHost,body.school [data-klaar],body.school [data-klaarweg],body.school .mini-knop,body.school [data-tnieuw],body.school .knop-scheid,body.school #iStart,
   body.school #rNieuw,body.school #rBasis,body.school #rKopie,body.school #rBasisEdit,body.school #rBasisBewaar,body.school #rVerborgen,
@@ -389,6 +389,22 @@
   .vkas{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin:2px 0 8px}
   .vkgrid .card .todo-sub{margin-top:12px}
   .vkgrid details{margin-top:4px}
+  /* Eten */
+  .etwrap{max-width:900px;margin:0 auto}
+  .etas,.etdag{display:grid;grid-template-columns:48px minmax(0,1fr) 46px;gap:8px;align-items:center;width:100%;font-size:14px}
+  .etas{font-size:11px;color:var(--muted);height:30px}
+  .etas .etlijn{background:none}
+  .etas .etlijn i{position:absolute;font-style:normal;transform:translateX(-50%);top:3px}
+  .etdag{border:0;background:none;color:var(--ink);font:inherit;font-size:14px;text-align:left;padding:5px 0;border-radius:8px;cursor:pointer}
+  .etdag.on{background:var(--soft)}
+  .etdag > span:first-child{padding-left:6px;white-space:nowrap}
+  .etlijn{position:relative;height:22px;margin:0 10px;background:linear-gradient(var(--line),var(--line)) center/100% 1px no-repeat}
+  .etstip{position:absolute;top:0;width:22px;height:22px;transform:translateX(-50%);border-radius:50%;font-style:normal;font-size:12px;font-weight:700;line-height:19px;text-align:center;
+    border:2px solid var(--k);background:color-mix(in srgb,var(--k) 25%,var(--card));color:var(--ink)}
+  .etwakker{position:absolute;top:3px;height:16px;border-left:2px solid var(--muted)}
+  .legenda i.etwakkerleg{width:0;height:12px;border-left:2px solid var(--muted);border-radius:0}
+  .etzonder{font-size:12px;color:var(--muted);text-align:center;line-height:1.1}
+  #etChips .chip.on{background:var(--accent-soft);border-color:var(--accent)}
   /* Terugblik */
   .tbwrap{display:grid;gap:0 18px;align-items:start}
   .tb{display:grid;grid-template-columns:26px repeat(7,minmax(0,1fr));background:var(--card);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;margin:10px 0}
@@ -434,6 +450,7 @@
 <nav id="nav">
   <button data-v="vandaag"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/></svg>Vandaag</button>
   <button data-v="rooster"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="7.5" height="9.5" rx="1.5"/><rect x="13.5" y="4" width="7.5" height="5" rx="1.5"/><rect x="13.5" y="12" width="7.5" height="8.5" rx="1.5"/><path d="M3.7 20h6"/></svg>Rooster</button>
+  <button data-v="eten"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 3.5v17M4.5 3.5V8a3 3 0 0 0 6 0V3.5"/><path d="M17 20.5v-17c-2.2 1-3.5 3.7-3.5 7 0 1.7 1 2.5 3.5 2.5"/></svg>Eten</button>
   <button data-v="week"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r=".8" fill="currentColor"/></svg>Week</button>
   <button data-v="terugblik"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.6-5.9L4 8.5"/><path d="M4 4v4.5h4.5M12 8v4.5l3 1.8"/></svg>Terugblik</button>
   <button data-v="vakken"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.5C10 5 7 4.5 3.5 4.8v13.4c3.5-.3 6.5.2 8.5 1.8 2-1.6 5-2.1 8.5-1.8V4.8C17 4.5 14 5 12 6.5zM12 6.5V20"/></svg>Vakken</button>
@@ -447,7 +464,7 @@
 // Versie
 function versieNr(v){ return String(v || '').split(/[.-]/).map(Number).reduce((t, x) => t * 1000 + (x || 0), 0); }
 const versieMin = (v, min) => !!v && versieNr(v) >= versieNr(min);
-const APP_VERSIE = '2026.12.29-5';
+const APP_VERSIE = '2027.01.02-1';
 const SERVER_MIN = '2026.11.30-1';
 
 // Data & helpers
@@ -587,7 +604,7 @@ function metingHtml(){
       <div class="name">${sec(x.app)}</div></div>
     <div class="sub">server ${sec(x.server)}${x.server != null ? ' · opstarten + internet ' + sec(x.app - x.server) : ''}${x.delen ? ' · ' + esc(x.delen) + ' ms' : ''}</div></div>`).join('');
 }
-const OFFLINE_FN = ['bewaarDag', 'bewaarReflectie', 'bewaarDeadline', 'bewaarDienst', 'bewaarPeriode', 'verwijderPeriode', 'bewaarKlaar', 'verwijderKlaar'], WACHT_KEY = 'planner-wachtrij';
+const OFFLINE_FN = ['bewaarDag', 'bewaarReflectie', 'bewaarDeadline', 'bewaarDienst', 'bewaarPeriode', 'verwijderPeriode', 'bewaarKlaar', 'verwijderKlaar', 'bewaarEten', 'verwijderEten'], WACHT_KEY = 'planner-wachtrij';
 const isNetwerkFout = e => /Failed to fetch|NetworkError|Load failed|network/i.test(e && e.message || String(e));
 function lokaal(fn, a){
   const d = JSON.parse(JSON.stringify(D));
@@ -613,6 +630,17 @@ function lokaal(fn, a){
     d.klaar = (d.klaar || []).filter(y => y.id !== a.id).concat([Object.assign({}, a)]);
   } else if (fn === 'verwijderKlaar') {
     d.klaar = (d.klaar || []).filter(y => y.id !== a);
+  } else if (fn === 'bewaarEten') {
+    const vink = vinkLijst(d.instellingen.dagVinkjes).includes(a.maaltijd);
+    d.eten = (d.eten || []).filter(y => y.id !== a.id);
+    if (!vink || a.tijd || a.wat) d.eten.push(Object.assign({}, a));
+    if (vink) {
+      let r = d.dagen.find(y => y.datum === a.datum);
+      if (!r) d.dagen.push(r = { datum: a.datum, gamen: 0, sport: false, notitie: '', coderen: 0, slaap: 0, bedtijd: '', opstaan: '', vinkjes: '', uitbed: '' });
+      const l = vinkLijst(r.vinkjes); if (!l.includes(a.maaltijd)) r.vinkjes = l.concat([a.maaltijd]).join('|');
+    }
+  } else if (fn === 'verwijderEten') {
+    d.eten = (d.eten || []).filter(y => y.id !== a);
   } else if (fn === 'verwijderPeriode') {
     d.periodes = (d.periodes || []).filter(y => y.id !== a);
   } else if (fn === 'bewaarDienst') {
@@ -1192,7 +1220,7 @@ $('#gear').onclick = () => { instLaatste = null; openInstellingen(); };
 function render(){
   document.body.classList.toggle('school', schoolAan());
   if (view === 'diensten') { view = 'maand'; maandTab = 'diensten'; }
-  if (['terugblik', 'vakken'].includes(view) && schoolAan()) view = 'week';
+  if (['terugblik', 'vakken', 'eten'].includes(view) && schoolAan()) view = 'week';
   if (view !== 'rooster') VOORBEELD = null;
   if (view !== laatsteView) {
     if (!terugBezig && laatsteView) viewStapel = viewStapel.concat(laatsteView).slice(-20);
@@ -1208,7 +1236,7 @@ function render(){
   $('#main').classList.toggle('breed', view === 'rooster' && (weekModus() || (maandModus() && BREED.matches)));
   $('#main').classList.toggle('midden', view !== 'rooster' && view !== 'maand' && BREED.matches);
   if (indelen && indelen.split('-')[0] !== view) { indelen = null; indelingConcept = null; }
-  ({vandaag:renderVandaag, rooster:renderRooster, maand:renderMaand, week:renderWeek, terugblik:renderTerugblik, vakken:renderVakken, trends:renderTrends, school:renderSchool})[view]();
+  ({vandaag:renderVandaag, rooster:renderRooster, eten:renderEten, maand:renderMaand, week:renderWeek, terugblik:renderTerugblik, vakken:renderVakken, trends:renderTrends, school:renderSchool})[view]();
   planWeekSync();
 }
 
@@ -2005,7 +2033,7 @@ function meerdereDeadlines(terugNaarLijst){
 
 // Gegevens downloaden
 const EXPORT_TABS = { Diensten: 'diensten', Dagen: 'dagen', Studie: 'studie', Vakken: 'vakken', Reflectie: 'reflecties',
-                      Maanddoelen: 'maanddoelen', Tentamens: 'tentamens', Deadlines: 'deadlines', Periodes: 'periodes' };
+                      Maanddoelen: 'maanddoelen', Tentamens: 'tentamens', Deadlines: 'deadlines', Periodes: 'periodes', Eten: 'eten' };
 function downloadBestand(naam, inhoud, type){
   const url = URL.createObjectURL(new Blob([inhoud], { type: type + ';charset=utf-8' }));
   const a = document.createElement('a'); a.href = url; a.download = naam; document.body.appendChild(a); a.click();
@@ -2775,6 +2803,7 @@ function weekTekst(ws, ma = wk, r = refl){
     ws.plan.dagen.some(d => d.allesKlaar) ? 'Dagen met alles klaar: ' + ws.plan.dagen.filter(d => d.allesKlaar).map(d => dagKort(d.s)).join(', ') : '',
     `Coderen (leerlijn): ${uMin(ws.coderen)} (doel ${uD(ws.codeDoel)})`,
     vinkWeekTekst(ma) ? 'Dagvinkjes: ' + vinkWeekTekst(ma) : '',
+    etenWeekTekst(ma),
     ws.slaapGem !== null ? `Slaap: gemiddeld ${uMin(ws.slaapGem)} per nacht (${ws.slaapN} nachten ingevuld)` + (ws.bedGem!==null ? `, gemiddeld naar bed om ${uurTekst(ws.bedGem)}` : '') : '',
     (l => l ? `Wakker → uit bed: gemiddeld ${uMin(l.gem / 60)} (${l.n} ${l.n === 1 ? 'dag' : 'dagen'} ingevuld), langst ${uMin(l.max.m / 60)} op ${dagKort(l.max.s)}` : '')(ligWeek(ws)),
     tijdverdelingTekst(ma),
@@ -2867,6 +2896,129 @@ function afgerondPerDag(ma){
     regels.push(`- ${dagKort(s)}: studie ${uMin(st)}` + (delen.length ? ' · ' + delen.join(' · ') : ''));
   }
   return regels.length && regels.some(r => !r.endsWith(': niets')) ? 'Afgerond per dag:\n' + regels.join('\n') : '';
+}
+// Eten: wat en wanneer, aanvullend op de dagvinkjes
+const ET_LOS = 'Tussendoor', ET_DAGEN = 55;
+let etDag = vandaag();
+const etenKan = () => !!(D && versieMin(D.versie, '2027.01.02-1'));
+const etNamen = () => { const l = vinkNamen().filter(n => n !== ET_LOS); return l.length ? l : ['Ontbijt', 'Lunch', 'Avondeten']; };
+const etKleur = n => { const i = etNamen().indexOf(n); return i < 0 ? 'var(--muted)' : kleur([3, 2, 0, 4, 6][i % 5]); };
+const etTijd = e => e && e.tijd ? (e.ongeveer ? '±' : '') + e.tijd : '';
+// voor 5 uur 's nachts en nog niet opgestaan = hoort bij de avond ervoor
+function etMin(s, tijd){
+  const m = mins(tijd), op = tijdOfLeeg((D.dagen.find(x => x.datum === s) || {}).opstaan);
+  return m < 300 && !(op && mins(op) <= m) ? m + 1440 : m;
+}
+function etenOp(s){
+  const info = (D.eten || []).filter(e => e.datum === s), aan = vinkLijst((D.dagen.find(x => x.datum === s) || {}).vinkjes), vinks = vinkNamen(), namen = etNamen();
+  const min = e => e && e.tijd ? etMin(s, e.tijd) : null;
+  const maaltijden = namen.map(n => { const e = info.find(x => x.maaltijd === n); return { naam: n, e, min: min(e), aan: vinks.includes(n) ? aan.includes(n) : !!e }; });
+  const los = info.filter(e => !namen.includes(e.maaltijd)).map(e => ({ naam: e.maaltijd, e, min: min(e), aan: true }))
+    .sort((a, b) => (a.min ?? 9999) - (b.min ?? 9999));
+  return { maaltijden, los, gegeten: maaltijden.filter(x => x.aan).concat(los) };
+}
+// null als iets zonder tijd misschien eerder was
+function etEerste(s, d){
+  const op = tijdOfLeeg((D.dagen.find(x => x.datum === s) || {}).opstaan), met = d.gegeten.filter(x => x.min !== null);
+  if (!op || !met.length || d.los.some(x => x.min === null)) return null;
+  const eerste = met.reduce((a, b) => b.min < a.min ? b : a), plek = d.maaltijden.indexOf(eerste);
+  if (d.maaltijden.some((x, i) => x.aan && x.min === null && (plek < 0 || i < plek))) return null;
+  const m = eerste.min - mins(op);
+  return m >= 0 ? m : null;
+}
+function etenWeek(ma){
+  const dagen = [...Array(7)].map((_, k) => plus(ma, k)).filter(s => s <= vandaag()).map(s => Object.assign({ s }, etenOp(s)));
+  const gem = l => l.reduce((a, b) => a + b, 0) / l.length;
+  const per = etNamen().map(n => { const l = dagen.flatMap(d => d.gegeten.filter(x => x.naam === n)), t = l.map(x => x.min).filter(x => x !== null);
+    return { naam: n, n: l.length, t: t.length, gem: t.length ? gem(t) : null, van: Math.min(...t), tot: Math.max(...t) }; });
+  const eerst = dagen.map(d => etEerste(d.s, d)).filter(x => x !== null);
+  return { dagen, per, eerst: eerst.length ? { gem: gem(eerst), n: eerst.length } : null };
+}
+function etenWeekTekst(ma){
+  if (!(D.eten || []).some(e => e.datum >= ma && e.datum <= plus(ma, 6))) return '';
+  const w = etenWeek(ma), een = x => [x.naam, etTijd(x.e) || '(tijd onbekend)', x.e && x.e.wat].filter(Boolean).join(' ');
+  const gem = w.per.filter(p => p.t).map(p => `${p.naam} ${hhmm(p.gem)} (${p.t}×)`).concat(w.eerst ? [`wakker → eerste eten ${uMin(w.eerst.gem / 60)} (${w.eerst.n}×)`] : []);
+  return 'Eten (± = ongeveer):\n' + w.dagen.filter(d => d.gegeten.some(x => x.e)).map(d => `- ${dagKort(d.s)}: ${d.gegeten.map(een).join(' · ')}`).join('\n')
+    + (gem.length ? '\nEten gemiddeld: ' + gem.join(' · ') : '');
+}
+function etEerder(naam){
+  const l = [];
+  (D.eten || []).filter(e => e.maaltijd === naam && e.wat).forEach(e => { const x = l.find(y => zelfde(y.wat, e.wat)); if (!x) l.push({ wat: e.wat, n: 1, d: e.datum }); else { x.n++; if (e.datum > x.d) { x.d = e.datum; x.wat = e.wat; } } });
+  return l.sort((a, b) => b.n - a.n || b.d.localeCompare(a.d)).slice(0, 6).map(x => x.wat);
+}
+function etUren(naam, s){
+  const op = tijdOfLeeg((D.dagen.find(x => x.datum === s) || {}).opstaan), nu = new Date().getHours();
+  let u = /ontbijt/i.test(naam) ? [7, 8, 9, 10, 11] : /lunch|middag/i.test(naam) ? [12, 13, 14, 15, 16] : /avond|diner/i.test(naam) ? [17, 18, 19, 20, 21] : [10, 15, 16, 20, 22];
+  if (op && /ontbijt/i.test(naam)) { const b = Math.floor(mins(op) / 60); u = [0, 1, 2, 3, 4].map(k => b + k).filter(x => x < 24); }
+  if (s === vandaag()) { u = u.filter(x => x < nu).slice(-4).concat([nu]); }
+  return u.map(x => pad(x) + ':00');
+}
+function renderEten(){
+  const nu = vandaag(), eind = plus(nu, -ET_DAGEN); if (etDag > nu || etDag < eind) etDag = nu;
+  $('#title').textContent = 'Eten';
+  const d = etenOp(etDag), ma = maandag(etDag), w = etenWeek(ma), rijen = d.maaltijden.concat(d.los);
+  const tijden = w.dagen.flatMap(x => x.gegeten.map(y => y.min).filter(y => y !== null));
+  const van = Math.min(360, ...tijden.map(x => Math.floor(x / 60) * 60)), tot = Math.max(1440, ...tijden.map(x => Math.ceil(x / 60) * 60)), pct = m => (m - van) / (tot - van) * 100;
+  const stip = x => `<i class="etstip" style="left:${pct(x.min)}%;--k:${etKleur(x.naam)}" title="${esc([x.naam, etTijd(x.e), x.e.wat].filter(Boolean).join(' · '))}">${esc(x.naam.charAt(0))}</i>`;
+  const strook = x => { const zonder = x.gegeten.filter(y => y.min === null), op = tijdOfLeeg((D.dagen.find(r => r.datum === x.s) || {}).opstaan);
+    return `<button class="etdag ${x.s === etDag ? 'on' : ''}" data-etdag="${x.s}" ${x.s < eind ? 'disabled' : ''} aria-label="${esc(dagKort(x.s) + ': ' + (x.gegeten.map(y => y.naam + ' ' + (etTijd(y.e) || 'zonder tijd')).join(', ') || 'niets ingevuld'))}">
+      <span>${DAGEN[dt(x.s).getDay()]} ${dt(x.s).getDate()}</span><span class="etlijn">${op && mins(op) >= van ? `<i class="etwakker" style="left:${pct(mins(op))}%"></i>` : ''}${x.gegeten.filter(y => y.min !== null).map(stip).join('')}</span>
+      <span class="etzonder">${esc(zonder.map(y => y.naam.charAt(0)).join(' '))}</span></button>`; };
+  const uren = [6, 12, 18, 24].filter(h => h * 60 >= van && h * 60 <= tot);
+  $('#main').innerHTML = `
+    <div class="daynav"><button class="nb" id="etPrev" aria-label="vorige dag" ${etDag <= eind ? 'disabled style="opacity:.35"' : ''}>‹</button>
+      <div class="lbl">${etDag === nu ? 'Vandaag · ' : ''}${dagKort(etDag)}</div><button class="nb" id="etNext" aria-label="volgende dag" ${etDag >= nu ? 'disabled style="opacity:.35"' : ''}>›</button></div>
+    <div class="etwrap">${etenKan() ? '' : '<div class="alert">Invullen werkt zodra de nieuwe Code.gs online staat (⚙︎ → Versie).</div>'}
+    <div class="card">${rijen.map((x, i) => `<button class="tbrij" data-et="${i}"><div class="row"><div class="grow"><span class="${x.aan ? 'name' : 'sub'}">${x.aan ? '✓' : '○'} ${esc(x.naam)}</span>
+        ${x.e && x.e.wat ? `<div class="sub">${esc(x.e.wat)}</div>` : ''}</div><div class="mv">${etTijd(x.e) || (x.aan ? '<span class="sub">+ tijd</span>' : '')}</div></div></button>`).join('')}
+      <button class="btn sec small" id="etNieuw" style="margin-top:8px" ${etenKan() ? '' : 'disabled'}>+ Tussendoor</button>
+      <div class="note">Tik op een maaltijd voor hoe laat en wat. Allebei mag leeg blijven.</div></div>
+    <h2>Week ${weekNr(ma)}</h2><div class="card">
+      <div class="etas"><span></span><span class="etlijn">${uren.map(h => `<i style="left:${pct(h * 60)}%">${h}</i>`).join('')}</span><span class="etzonder">zonder tijd</span></div>
+      ${w.dagen.map(strook).join('')}
+      <div class="legenda" style="margin-top:8px">${etNamen().concat(w.dagen.some(x => x.los.length) ? [ET_LOS] : []).map(n => `<span><i style="background:${etKleur(n)}"></i>${esc(n)}</span>`).join('')}<span><i class="etwakkerleg"></i>wakker</span></div>
+      ${w.per.filter(p => p.t).map(p => `<div class="row line"><div class="grow">${esc(p.naam)}</div><div class="mv">${p.t > 1 ? `gemiddeld ${hhmm(p.gem)} <span class="sub">(${hhmm(p.van)}–${hhmm(p.tot)}, ${p.t}×)</span>` : hhmm(p.gem)}</div></div>`).join('')}
+      ${w.eerst ? `<div class="row line"><div class="grow">Wakker → eerste eten</div><div class="mv">${uMin(w.eerst.gem / 60)} <span class="sub">(${w.eerst.n}×)</span></div></div>` : ''}
+    </div></div>`;
+  const naar = s => { etDag = s; render(); };
+  $('#etPrev').onclick = () => { if (etDag > eind) naar(plus(etDag, -1)); };
+  $('#etNext').onclick = () => { if (etDag < nu) naar(plus(etDag, 1)); };
+  document.querySelectorAll('[data-etdag]').forEach(b => b.onclick = () => naar(b.dataset.etdag));
+  document.querySelectorAll('[data-et]').forEach(b => b.onclick = () => openEten(etDag, rijen[+b.dataset.et]));
+  $('#etNieuw').onclick = () => openEten(etDag, { naam: ET_LOS });
+}
+function openEten(s, x){
+  if (!etenKan()) return toast('Werk eerst je Code.gs bij (⚙︎ → Versie)');
+  const e = x.e || {}, los = x.naam === ET_LOS, eerder = etEerder(x.naam), uren = etUren(x.naam, s);
+  sheet(`<h3>${esc(x.naam)} · ${dagKort(s)}</h3>
+    <label class="f">Hoe laat? (mag leeg)</label>
+    <div class="chips" id="etChips"><button class="chip" data-etu="">Weet ik niet</button>${uren.map(t => `<button class="chip" data-etu="${t}">±${+t.slice(0, 2)}</button>`).join('')}</div>
+    <div class="row" style="margin-top:8px"><div class="grow"><input type="time" id="etTijd" value="${esc(e.tijd || '')}" aria-label="Tijd"></div>
+      <label class="row" style="flex:none"><input type="checkbox" id="etOng" ${e.ongeveer ? 'checked' : ''}> ongeveer</label></div>
+    <label class="f">Wat? (mag leeg)</label><input id="etWat" maxlength="300" value="${esc(e.wat || '')}" placeholder="bijv. brood met kaas">
+    ${eerder.length ? `<div class="chips" style="margin-top:8px">${eerder.map((t, i) => `<button class="chip" data-etw="${i}">${esc(t.length > 40 ? t.slice(0, 39) + '…' : t)}</button>`).join('')}</div>` : ''}
+    <button class="btn" id="etOk" style="margin-top:16px">Opslaan</button>
+    ${x.e ? `<button class="btn danger" id="etWeg" style="margin-top:8px">${los || !vinkNamen().includes(x.naam) ? 'Verwijderen' : 'Tijd en omschrijving wissen'}</button>` : ''}
+    <button class="btn ghost" id="etAnn">Annuleren</button>`);
+  const T = $('#etTijd'), O = $('#etOng'), W_ = $('#etWat');
+  const toon = () => document.querySelectorAll('[data-etu]').forEach(b => b.classList.toggle('on', b.dataset.etu === T.value && (!T.value || O.checked)));
+  const begin = JSON.stringify([T.value, O.checked, W_.value]);
+  sheetVies = () => JSON.stringify([T.value, O.checked, W_.value]) !== begin;
+  document.querySelectorAll('[data-etu]').forEach(b => b.onclick = () => { T.value = b.dataset.etu; O.checked = !!b.dataset.etu; toon(); });
+  document.querySelectorAll('[data-etw]').forEach(b => b.onclick = () => { W_.value = eerder[+b.dataset.etw]; });
+  ['input', 'change'].forEach(n => T.addEventListener(n, toon)); O.onchange = toon; toon();
+  $('#etAnn').onclick = closeSheet;
+  const stuur = async (doe, klaar) => {
+    try { await snelOpslaan(async () => { if (viesDag()) await nuOpslaan(); return doe(); }); } catch(err) { return; }
+    achtergrondRender(); toast(klaar);
+  };
+  $('#etOk').onclick = () => {
+    const tijd = T.value, wat = W_.value.trim().replace(/\s+/g, ' ');
+    if (tijd && !/^\d{2}:\d{2}$/.test(tijd)) return toast('Die tijd klopt niet');
+    if (los && !tijd && !wat) return toast('Vul in wat of hoe laat');
+    stuur(() => api('bewaarEten', { id: los ? e.id || 't' + Date.now() : s + '|' + x.naam, datum: s, maaltijd: x.naam, tijd, ongeveer: !!tijd && O.checked, wat }), 'Opgeslagen ✓');
+  };
+  if ($('#etWeg')) $('#etWeg').onclick = () => stuur(() => api('verwijderEten', e.id), 'Weggehaald ✓');
 }
 // Terugblik: de week zoals hij gegaan is
 const TB_SOORTEN = { slaap: 'Slaap', lessen: 'Lessen', studie: 'Studie', coderen: 'Coderen', werk: 'Werk', sport: 'Sport', gamen: 'Gamen', afspraken: 'Afspraken', reizen: 'Reizen', overig: 'Overig' };
@@ -6095,7 +6247,7 @@ function start(){
     else toast('Geen verbinding: je ziet de laatste stand. Invullen kan gewoon.'); });
 }
 render = metMemo(render); renderVandaag = metMemo(renderVandaag); renderRooster = metMemo(renderRooster); renderMaand = metMemo(renderMaand);
-renderWeek = metMemo(renderWeek); renderTerugblik = metMemo(renderTerugblik); renderVakken = metMemo(renderVakken); renderTrends = metMemo(renderTrends); renderSchool = metMemo(renderSchool);
+renderWeek = metMemo(renderWeek); renderEten = metMemo(renderEten); renderTerugblik = metMemo(renderTerugblik); renderVakken = metMemo(renderVakken); renderTrends = metMemo(renderTrends); renderSchool = metMemo(renderSchool);
 maakWeekPlan = metMemo(maakWeekPlan); weekTekst = metMemo(weekTekst); weekStats = metMemo(weekStats);
 start();
 if (!IN_GOOGLE && 'serviceWorker' in navigator && location.protocol === 'https:')
